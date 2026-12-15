@@ -4,6 +4,21 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { FsStorage } from '../src/main/fs-storage';
 
+/** 윈도우는 관리자 권한이나 개발자 모드가 없으면 심볼릭 링크를 만들 수 없다 — 그때는 링크 테스트를 건너뛴다. */
+const canSymlink = (() => {
+  const d = mkdtempSync(join(tmpdir(), 'symprobe-'));
+  try {
+    writeFileSync(join(d, 'a'), '');
+    symlinkSync(join(d, 'a'), join(d, 'b'));
+    return true;
+  } catch {
+    return false;
+  } finally {
+    rmSync(d, { recursive: true, force: true });
+  }
+})();
+const itLink = it.skipIf(!canSymlink);
+
 let base: string;
 let root: string;
 let outside: string;
@@ -49,7 +64,7 @@ describe('FsStorage', () => {
     }
   });
 
-  it('폴더 심볼릭 링크로 작업 폴더 밖에 쓰거나 읽을 수 없다', async () => {
+  itLink('폴더 심볼릭 링크로 작업 폴더 밖에 쓰거나 읽을 수 없다', async () => {
     symlinkSync(outside, join(root, 'outputs'), 'dir');
     await expect(st.write('outputs/a.md', 'x')).rejects.toThrow('밖');
     await expect(st.append('outputs/a.md', 'x')).rejects.toThrow('밖');
@@ -60,7 +75,7 @@ describe('FsStorage', () => {
     expect(readdirSync(outside)).toEqual(['secret.txt']);
   });
 
-  it('파일 심볼릭 링크는 읽기·쓰기 모두 거부한다', async () => {
+  itLink('파일 심볼릭 링크는 읽기·쓰기 모두 거부한다', async () => {
     symlinkSync(join(outside, 'secret.txt'), join(root, 'f.md'));
     await expect(st.read('f.md')).rejects.toThrow('밖');
     await expect(st.write('f.md', 'x')).rejects.toThrow('바로가기');
@@ -68,14 +83,14 @@ describe('FsStorage', () => {
     expect(readFileSync(join(outside, 'secret.txt'), 'utf-8')).toBe('비밀');
   });
 
-  it('목록은 링크를 따라가지 않는다', async () => {
+  itLink('목록은 링크를 따라가지 않는다', async () => {
     await st.write('d/ok.md', '1');
     symlinkSync(outside, join(root, 'd', 'link'), 'dir');
     symlinkSync(join(outside, 'secret.txt'), join(root, 'd', 'link.txt'));
     expect(await st.list('d')).toEqual(['d/ok.md']);
   });
 
-  it('realDir은 작업 폴더 안의 실제 경로만 준다', async () => {
+  itLink('realDir은 작업 폴더 안의 실제 경로만 준다', async () => {
     const d = await st.realDir('tasks/t1');
     expect(d).toBe(join(st.rootDir, 'tasks', 't1'));
     symlinkSync(outside, join(root, 'tasks', 'evil'), 'dir');

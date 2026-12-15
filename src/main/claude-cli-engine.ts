@@ -11,6 +11,8 @@
  *   파서는 방어적으로 작성했고, 가짜 CLI로 입출력 처리·중단·오류 경로만 테스트했다. (docs/보안과_검증.md)
  */
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { isAbsolute } from 'node:path';
 import type { Engine, EngineRequest, EngineResult } from '../core/engines/types';
 import { createClaudeState, ingestClaudeLine, toolLabel } from '../core/engines/claude-parser';
 
@@ -77,9 +79,12 @@ export class ClaudeCliEngine implements Engine {
       const r = await new Promise<{ ok: boolean; reason?: string; enoent?: boolean }>((resolve) => {
         try {
           if (l.shell && SHELL_UNSAFE.test(l.cmd)) return resolve({ ok: false, reason: '실행 파일 경로에 사용할 수 없는 문자가 있습니다.' });
+          const notFound = { ok: false, enoent: true, reason: 'Claude Code가 설치되어 있지 않거나 경로를 찾을 수 없습니다.' };
+          // 셸(cmd.exe)을 거치면 파일이 없어도 ENOENT가 아니라 종료 코드(1 또는 9009)로 끝나므로 먼저 확인한다.
+          if (l.shell && isAbsolute(l.cmd) && !existsSync(l.cmd)) return resolve(notFound);
           const done = (err: { code?: string | number | null } | null): void => {
             if (!err) return resolve({ ok: true });
-            if (err.code === 'ENOENT') return resolve({ ok: false, enoent: true, reason: 'Claude Code가 설치되어 있지 않거나 경로를 찾을 수 없습니다.' });
+            if (err.code === 'ENOENT' || (l.shell && err.code === 9009)) return resolve(notFound);
             resolve({ ok: false, reason: 'Claude Code를 실행하지 못했습니다. 설치 상태와 로그인을 확인하세요.' });
           };
           if (l.shell) execFile(`"${l.cmd}"`, ['--version'], { shell: true, timeout: 8000, windowsHide: true }, (e) => done(e));

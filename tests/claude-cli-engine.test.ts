@@ -1,4 +1,4 @@
-import { chmodSync, copyFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -6,15 +6,24 @@ import type { EngineEvent, EngineRequest } from '../src/core/engines/types';
 import { DEFAULT_AGENTS } from '../src/core/agents';
 import { ClaudeCliEngine } from '../src/main/claude-cli-engine';
 
+const isWin = process.platform === 'win32';
+const hostPlatform: NodeJS.Platform = isWin ? 'win32' : 'linux';
 let dir: string;
 let bin: string;
 let logFile: string;
 
 beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), 'fake-claude-'));
-  bin = join(dir, 'claude');
-  copyFileSync(join(__dirname, 'fixtures', 'fake-claude.mjs'), bin);
-  chmodSync(bin, 0o755);
+  if (isWin) {
+    // 윈도우는 셔뱅 스크립트를 바로 실행할 수 없으므로, npm 설치본과 같은 방식의 claude.cmd 래퍼를 둔다.
+    copyFileSync(join(__dirname, 'fixtures', 'fake-claude.mjs'), join(dir, 'fake-claude.mjs'));
+    bin = join(dir, 'claude.cmd');
+    writeFileSync(bin, '@node "%~dp0fake-claude.mjs" %*\r\n');
+  } else {
+    bin = join(dir, 'claude');
+    copyFileSync(join(__dirname, 'fixtures', 'fake-claude.mjs'), bin);
+    chmodSync(bin, 0o755);
+  }
   logFile = join(dir, 'calls.jsonl');
   process.env.FAKE_LOG = logFile;
 });
@@ -37,7 +46,7 @@ const req = (over: Partial<EngineRequest> = {}): EngineRequest => ({
   cwd: dir,
   ...over,
 });
-const engine = (extra: Partial<ConstructorParameters<typeof ClaudeCliEngine>[0]> = {}) => new ClaudeCliEngine({ getBin: () => bin, platform: 'linux', ...extra });
+const engine = (extra: Partial<ConstructorParameters<typeof ClaudeCliEngine>[0]> = {}) => new ClaudeCliEngine({ getBin: () => bin, platform: hostPlatform, ...extra });
 
 describe('ClaudeCliEngine (가짜 CLI)', () => {
   it('결과 텍스트·토큰·세션을 돌려주고 이벤트를 발행한다', async () => {
@@ -98,7 +107,7 @@ describe('ClaudeCliEngine (가짜 CLI)', () => {
 
   it('available(): 있으면 ok, 없으면 안내 문구', async () => {
     expect((await engine().available()).ok).toBe(true);
-    const r = await new ClaudeCliEngine({ getBin: () => join(dir, 'nope', 'claude'), platform: 'linux' }).available();
+    const r = await new ClaudeCliEngine({ getBin: () => join(dir, 'nope', isWin ? 'claude.cmd' : 'claude'), platform: hostPlatform }).available();
     expect(r.ok).toBe(false);
     expect(r.reason).toContain('찾을 수 없');
   });
