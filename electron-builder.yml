@@ -1,0 +1,23 @@
+appId: kr.changsun.modu-staffroom
+productName: 모두의 교무실
+copyright: ⓒ 2026. 창순기획 Co. All rights reserved.
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**/*
+  - package.json
+asar: true
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: portable
+      arch: [x64]
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  artifactName: modu-staffroom-${version}-setup.${ext}
+portable:
+  artifactName: modu-staffroom-${version}-portable.${ext}

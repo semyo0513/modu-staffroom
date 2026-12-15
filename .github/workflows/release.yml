@@ -1,0 +1,52 @@
+name: 윈도우 설치 파일 릴리스
+
+# v로 시작하는 태그(예: v0.1.0)를 올리면 윈도우 설치 파일(setup.exe)과 설치 없이 쓰는 포터블 exe를 만들어 Releases에 올린다.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - name: 설치 파일 만들기 (electron-builder)
+        run: npx electron-builder --win --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: 만들어진 파일 목록
+        shell: bash
+        run: ls -la release
+      - name: 릴리스에 올리기
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cat > notes.md <<'NOTES'
+          ## 모두의 교무실 ${TAG}
+
+          - `*-setup.exe`: 설치형 (설치 위치 선택 가능)
+          - `*-portable.exe`: 설치 없이 실행
+
+          ⚠ 이 파일은 **코드 서명이 되어 있지 않습니다.** 윈도우 SmartScreen이 "알 수 없는 게시자" 경고를 띄울 수 있습니다.
+          학교 보안 정책에 따라 실행이 막힐 수 있으니, 개인 노트북에서 먼저 확인해 주세요.
+          처음에는 **데모 모드**(모의 응답, 외부 전송 없음)로 시작합니다. 실제 AI 연결은 설정에서 직접 켭니다.
+
+          자세한 한계와 검증 상태는 `docs/보안과_검증.md`를 확인하세요.
+          NOTES
+          sed -i "s/\${TAG}/${TAG}/" notes.md
+          gh release create "$TAG" release/*-setup.exe release/*-portable.exe --title "모두의 교무실 $TAG" --notes-file notes.md

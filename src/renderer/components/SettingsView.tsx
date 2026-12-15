@@ -1,0 +1,200 @@
+import { useEffect, useState } from 'react';
+import type { EngineId, SettingsPatch } from '@core/types';
+import { errMsg } from '@core/util';
+import { api, actions, toast, useStore } from '../store';
+import { Badge, ENGINE_NAME } from './common';
+
+export function SettingsView() {
+  const snap = useStore((s) => s.snap);
+  const theme = useStore((s) => s.theme);
+  const [claudeBin, setClaudeBin] = useState('');
+  const [ollamaUrl, setOllamaUrl] = useState('');
+  const [key, setKey] = useState('');
+  const [hasKey, setHasKey] = useState(false);
+
+  const settings = snap?.settings;
+  useEffect(() => {
+    if (settings) {
+      setClaudeBin(settings.claudeBin);
+      setOllamaUrl(settings.ollamaUrl);
+    }
+  }, [settings?.claudeBin, settings?.ollamaUrl]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    void api().hasSecret?.('gemini').then(setHasKey, () => undefined);
+  }, []);
+
+  if (!snap || !settings) return null;
+  const web = snap.platform === 'web';
+  const patch = async (p: SettingsPatch) => {
+    try {
+      await api().updateSettings(p);
+    } catch (e) {
+      toast('err', errMsg(e));
+    }
+  };
+  const refresh = async () => {
+    try {
+      const engines = await api().refreshEngines();
+      actions.replaceSnapshot({ ...snap, engines });
+    } catch (e) {
+      toast('err', errMsg(e));
+    }
+  };
+
+  return (
+    <div className="settings">
+      <section className="panel">
+        <h2>실행 방식</h2>
+        <label className="switch-row">
+          <input type="checkbox" checked={settings.demoMode} disabled={web} onChange={(e) => void patch({ demoMode: e.target.checked })} />
+          <span>
+            <strong>데모 모드</strong>
+            <small>{web ? '웹 데모에서는 항상 켜져 있어요. 실제 AI는 데스크톱 앱에서 연결할 수 있어요.' : '켜면 실제 AI를 쓰지 않고 모의 응답으로 동작해요. 외부로 아무것도 전송되지 않아요.'}</small>
+          </span>
+        </label>
+        <label className="switch-row">
+          <input type="checkbox" checked={settings.offlineMode} onChange={(e) => void patch({ offlineMode: e.target.checked })} />
+          <span>
+            <strong>외부 전송 차단 모드</strong>
+            <small>켜면 학생 개인정보 업무는 이 컴퓨터 안의 로컬 엔진(Ollama)으로만 처리해요. 로컬 엔진이 없으면 해당 업무는 막혀요.</small>
+          </span>
+        </label>
+        <label className="field">
+          <span>기본 AI 엔진</span>
+          <select className="input" value={settings.defaultEngine} disabled={settings.demoMode} onChange={(e) => void patch({ defaultEngine: e.target.value as EngineId })}>
+            {(['claude-cli', 'gemini', 'ollama'] as const).map((id) => (
+              <option key={id} value={id}>
+                {ENGINE_NAME[id]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          <span>검수 반려 시 다시 쓰는 횟수</span>
+          <select className="input" value={settings.reviewRounds} onChange={(e) => void patch({ reviewRounds: Number(e.target.value) })}>
+            {[0, 1, 2, 3].map((n) => (
+              <option key={n} value={n}>
+                {n}회
+              </option>
+            ))}
+          </select>
+        </label>
+      </section>
+
+      <section className="panel">
+        <h2>엔진 연결 상태</h2>
+        <table className="table">
+          <thead>
+            <tr>
+              <th>엔진</th>
+              <th>상태</th>
+              <th>데이터 전송</th>
+            </tr>
+          </thead>
+          <tbody>
+            {(['claude-cli', 'gemini', 'ollama', 'mock'] as const).map((id) => {
+              const e = snap.engines[id];
+              return (
+                <tr key={id}>
+                  <td>{ENGINE_NAME[id]}</td>
+                  <td>
+                    {e?.ok ? <Badge kind="ok">사용 가능</Badge> : <Badge kind="err">사용 불가</Badge>}
+                    {!e?.ok && e?.reason && <small className="muted"> {e.reason}</small>}
+                  </td>
+                  <td>{e?.external ? '외부로 전송' : '이 컴퓨터 안'}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        <button className="btn ghost" onClick={() => void refresh()}>
+          다시 확인
+        </button>
+      </section>
+
+      {!web && (
+        <section className="panel">
+          <h2>연결 설정 (데스크톱)</h2>
+          <label className="field">
+            <span>Claude Code 실행 파일 (claude 또는 claude.cmd 경로)</span>
+            <div className="row">
+              <input className="input grow" value={claudeBin} onChange={(e) => setClaudeBin(e.target.value)} />
+              <button className="btn" onClick={() => void patch({ claudeBin })}>
+                저장
+              </button>
+            </div>
+          </label>
+          <label className="field">
+            <span>Ollama 주소 (이 컴퓨터가 아니면 외부 엔진으로 취급해요)</span>
+            <div className="row">
+              <input className="input grow" value={ollamaUrl} onChange={(e) => setOllamaUrl(e.target.value)} />
+              <button className="btn" onClick={() => void patch({ ollamaUrl })}>
+                저장
+              </button>
+            </div>
+          </label>
+          {api().setSecret && (
+            <label className="field">
+              <span>Gemini API 키 {hasKey && <Badge kind="ok">저장됨</Badge>}</span>
+              <div className="row">
+                <input className="input grow" type="password" autoComplete="off" value={key} placeholder={hasKey ? '새 키로 바꾸려면 입력' : 'API 키 입력'} onChange={(e) => setKey(e.target.value)} />
+                <button
+                  className="btn"
+                  disabled={!key.trim()}
+                  onClick={() =>
+                    void api()
+                      .setSecret?.('gemini', key.trim())
+                      .then(() => {
+                        setKey('');
+                        setHasKey(true);
+                        toast('ok', '안전하게 저장했어요. 화면에는 다시 표시되지 않아요.');
+                      })
+                      .catch((e) => toast('err', errMsg(e)))
+                  }
+                >
+                  저장
+                </button>
+              </div>
+              <small className="muted">운영체제 보안 저장소로 암호화해 보관해요. 화면으로 되돌려 보내지 않아요.</small>
+            </label>
+          )}
+          {api().pickWorkspace && (
+            <div className="field">
+              <span>작업 폴더</span>
+              <div className="row">
+                <code className="grow">{settings.workspaceDir || '(기본 위치)'}</code>
+                <button className="btn" onClick={() => void api().pickWorkspace?.().then((p) => p && toast('ok', '작업 폴더를 바꿨어요. 앱을 다시 시작하면 적용돼요.'))}>
+                  폴더 선택
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      <section className="panel">
+        <h2>화면</h2>
+        <div className="row">
+          <button className={`btn${theme === 'light' ? ' primary' : ' ghost'}`} onClick={() => actions.setTheme('light')}>
+            라이트
+          </button>
+          <button className={`btn${theme === 'dark' ? ' primary' : ' ghost'}`} onClick={() => actions.setTheme('dark')}>
+            다크
+          </button>
+        </div>
+      </section>
+
+      <section className="panel">
+        <h2>안전 원칙</h2>
+        <ul className="plain">
+          <li>모든 결과물은 <strong>초안</strong>이에요. 최종 확정과 책임은 교사에게 있어요.</li>
+          <li>학생 이름·학번·연락처는 AI에게 보내기 전에 <strong>[학생001]</strong> 같은 표시로 바뀌고, 최종본에서만 이 컴퓨터에서 복원돼요. 규칙 기반이라 완벽하지 않아요 — 자유 서술 속 정보는 검수와 교사 확인이 필요해요.</li>
+          <li>발송·상신·나이스 입력·캘린더 등록은 에이전트가 직접 하지 못해요. 항상 미리보기를 보고 <strong>교사가 승인</strong>해야 실행돼요.</li>
+          <li>비밀번호·API 키·인증서 정보가 보이면 업무를 접수하지 않아요.</li>
+          <li>이 버전은 에듀파인·나이스에 연결하지 않아요. 승인해도 실제 발송은 일어나지 않아요(모의 실행).</li>
+        </ul>
+        <p className="small muted">모두의 교무실 v{snap.version} · {web ? '웹 데모' : '데스크톱'}</p>
+      </section>
+    </div>
+  );
+}

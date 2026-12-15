@@ -1,0 +1,70 @@
+/**
+ * IPC 경계 — 화면(렌더러)에서 들어오는 모든 호출을 여기서 검사한다. (Electron 모듈에 의존하지 않아 단위 테스트 가능)
+ *
+ * - 허용된 메서드 이름(API_METHODS)만 통과
+ * - 인자 개수·모양을 zod로 검증 (알 수 없는 키·너무 긴 문자열 거부)
+ * - 결과는 { ok, value | error } 봉투로 돌려보낸다. 사용자에게 보여도 되는 오류(UserError)만 문장을 그대로 전달하고,
+ *   그 외 내부 오류는 일반 문구로 바꾼다(경로·스택 노출 방지).
+ */
+import { z } from 'zod';
+import { API_METHODS, type ApiMethod } from '../core/api';
+import { AgentPatchSchema, SettingsPatchSchema, SubmitTaskInputSchema } from '../core/types';
+
+const Id = z.string().min(1).max(80);
+const OutputPath = z.string().min(1).max(400);
+
+export const ARG_SCHEMAS: Record<ApiMethod, z.ZodTuple<[z.ZodTypeAny, ...z.ZodTypeAny[]] | []>> = {
+  getSnapshot: z.tuple([]),
+  submitTask: z.tuple([SubmitTaskInputSchema]),
+  decideApproval: z.tuple([Id, z.enum(['approved', 'rejected']), z.string().max(500).optional()]),
+  retryTask: z.tuple([Id]),
+  cancelTask: z.tuple([Id]),
+  chat: z.tuple([Id, z.string().max(4000)]),
+  updateAgent: z.tuple([Id, AgentPatchSchema]),
+  updateSettings: z.tuple([SettingsPatchSchema]),
+  getBriefing: z.tuple([]),
+  readOutput: z.tuple([OutputPath, z.boolean()]),
+  scenarios: z.tuple([]),
+  refreshEngines: z.tuple([]),
+  pickWorkspace: z.tuple([]),
+  setSecret: z.tuple([z.literal('gemini'), z.string().max(400)]),
+  hasSecret: z.tuple([z.literal('gemini')]),
+};
+
+export type Envelope = { ok: true; value: unknown } | { ok: false; error: string };
+export type Handlers = { [K in ApiMethod]: (...args: never[]) => Promise<unknown> | unknown };
+
+const isMethod = (m: unknown): m is ApiMethod => typeof m === 'string' && (API_METHODS as readonly string[]).includes(m);
+
+/** 마지막 선택 인자를 생략한 호출도 허용하도록 undefined로 채운다. 인자가 더 많으면 거부한다. */
+function normalizeArgs(schema: z.ZodTypeAny, args: unknown[]): unknown[] | null {
+  const arity = (schema as z.ZodTuple)._def.items.length;
+  if (args.length > arity) return null;
+  const out = args.slice();
+  while (out.length < arity) out.push(undefined);
+  return out;
+}
+
+export async function dispatch(handlers: Partial<Handlers>, method: unknown, args: unknown, onInternalError?: (e: unknown) => void): Promise<Envelope> {
+  try {
+    if (!isMethod(method)) return { ok: false, error: '허용되지 않는 요청입니다.' };
+    if (!Array.isArray(args)) return { ok: false, error: '요청 형식이 올바르지 않습니다.' };
+    const schema = ARG_SCHEMAS[method];
+    const normalized = normalizeArgs(schema, args);
+    if (!normalized) return { ok: false, error: '요청 형식이 올바르지 않습니다.' };
+    const parsed = schema.safeParse(normalized);
+    if (!parsed.success) {
+      // 사용자가 입력한 값의 검증 메시지(예: 업무 내용 길이)는 그대로 보여준다
+      const first = parsed.error.issues[0];
+      const msg = first && first.message && !/^(Required|Expected|Invalid|Unrecognized|String must|Array must)/.test(first.message) ? first.message : '요청 형식이 올바르지 않습니다.';
+      return { ok: false, error: msg };
+    }
+    const fn = handlers[method] as ((...a: unknown[]) => unknown) | undefined;
+    if (!fn) return { ok: false, error: '이 환경에서는 지원하지 않는 기능입니다.' };
+    return { ok: true, value: await fn(...(parsed.data as unknown[])) };
+  } catch (e) {
+    if (e instanceof Error && e.name === 'UserError') return { ok: false, error: e.message };
+    onInternalError?.(e);
+    return { ok: false, error: '내부 오류가 발생했습니다. 기록을 확인해 주세요.' };
+  }
+}
