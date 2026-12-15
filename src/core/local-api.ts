@@ -9,6 +9,8 @@ import { EngineRegistry } from './engines/registry';
 import { Orchestrator } from './orchestrator';
 import { DEMO_SCENARIOS } from './scenarios';
 import { MemoryStorage } from './storage';
+import { DemoNeis, createNeisApi } from './neis';
+import { UserError } from './util';
 
 export interface LocalApiOptions {
   version: string;
@@ -28,6 +30,8 @@ export function createLocalApi(opts: LocalApiOptions): { api: StaffroomApi; orch
     initialSettings: { demoMode: true },
   });
   const ready = orchestrator.init();
+  const neis = createNeisApi(new DemoNeis(), () => orchestrator.getSchoolCard());
+  const loginUnavailable = '자동 로그인은 Windows용 데스크톱 앱에서만 쓸 수 있어요.';
 
   const api: StaffroomApi = {
     platform: 'web',
@@ -38,6 +42,23 @@ export function createLocalApi(opts: LocalApiOptions): { api: StaffroomApi; orch
     cancelTask: async (id) => (await ready, orchestrator.cancelTask(id)),
     chat: async (agentId, text) => (await ready, orchestrator.chat(agentId, text)),
     updateAgent: async (id, patch) => (await ready, orchestrator.updateAgent(id, patch)),
+    createAgent: async (input) => (await ready, orchestrator.createAgent(input)),
+    deleteAgent: async (id) => (await ready, orchestrator.deleteAgent(id)),
+    resetAgent: async (id) => (await ready, orchestrator.resetAgent(id)),
+    setSchoolCard: async (card) => (await ready, orchestrator.setSchoolCard(card)),
+    ...{
+      neisSearchSchools: async (q: Parameters<typeof neis.neisSearchSchools>[0]) => (await ready, neis.neisSearchSchools(q)),
+      neisMeals: async (q: Parameters<typeof neis.neisMeals>[0]) => (await ready, neis.neisMeals(q)),
+      neisTimetable: async (q: Parameters<typeof neis.neisTimetable>[0]) => (await ready, neis.neisTimetable(q)),
+      neisSchedule: async (q: Parameters<typeof neis.neisSchedule>[0]) => (await ready, neis.neisSchedule(q)),
+    },
+    getLoginStatus: async () => ({ available: false, reason: loginUnavailable, config: null, hasPassword: false, passwordSuspect: false, agent: null, certNames: [], busy: null, urls: null }),
+    saveLoginConfig: async () => {
+      throw new UserError(loginUnavailable);
+    },
+    launchSite: async () => {
+      throw new UserError(loginUnavailable);
+    },
     updateSettings: async (patch) => (await ready, orchestrator.updateSettings(patch)),
     getBriefing: async () => (await ready, orchestrator.getBriefing()),
     readOutput: async (path, restored) => (await ready, orchestrator.readOutput(path, restored)),

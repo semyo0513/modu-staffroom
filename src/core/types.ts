@@ -19,7 +19,7 @@ export type EngineId = z.infer<typeof EngineIdSchema>;
 
 /* ───────── 에이전트 ───────── */
 
-export const RoleKeySchema = z.enum(['lead', 'admin', 'teach', 'grade', 'schedule', 'review']);
+export const RoleKeySchema = z.enum(['lead', 'admin', 'teach', 'grade', 'schedule', 'review', 'custom']);
 export type RoleKey = z.infer<typeof RoleKeySchema>;
 
 const ColorSchema = z.string().regex(/^#[0-9a-fA-F]{6}$/);
@@ -38,26 +38,43 @@ export const BudgetSchema = z.object({
   maxMinutes: z.number().min(1).max(240),
 });
 
+/** 이름은 @멘션으로 부를 수 있도록 공백 없이 한글·영문·숫자만 허용한다 */
+export const AgentNameSchema = z
+  .string()
+  .trim()
+  .min(1, '이름을 입력해 주세요.')
+  .max(12, '이름은 12자 이하로 입력해 주세요.')
+  .regex(/^[가-힣A-Za-z0-9_-]+$/, '이름은 공백 없이 한글·영문·숫자로 써 주세요.');
+export const AgentRoleSchema = z.string().trim().min(1, '한 줄 역할을 입력해 주세요.').max(20, '역할은 20자 이하로 입력해 주세요.');
+export const AgentPromptSchema = z.string().trim().min(10, '역할 지침을 10자 이상 적어 주세요.').max(2000, '역할 지침은 2000자 이하로 적어 주세요.');
+export const AgentSkillsSchema = z.array(z.string().trim().min(1).max(20)).max(8, '담당 영역은 8개까지 넣을 수 있어요.');
+
 export const AgentProfileSchema = z.object({
   id: z.string().regex(/^[a-z0-9-]{2,24}$/),
-  name: z.string().trim().min(1).max(12),
-  role: z.string().trim().min(1).max(20),
+  name: AgentNameSchema,
+  role: AgentRoleSchema,
   roleKey: RoleKeySchema,
   /** null = 설정의 기본 엔진을 따른다 */
   engine: EngineIdSchema.nullable(),
   model: z.string().max(80).optional(),
   avatar: AvatarSchema,
   permissions: z.array(PermissionLevelSchema).min(1),
-  skills: z.array(z.string().max(40)).max(20),
+  skills: AgentSkillsSchema,
   budget: BudgetSchema,
-  systemPrompt: z.string().max(4000),
+  /** 교사가 고칠 수 있는 역할 지침. 안전 규칙은 실행할 때 항상 뒤에 덧붙는다. */
+  systemPrompt: AgentPromptSchema,
+  /** 삭제된 에이전트 (지난 업무 기록을 위해 남겨 둔다) */
+  archived: z.boolean().optional(),
 });
 export type AgentProfile = z.infer<typeof AgentProfileSchema>;
 
 /** 화면에서 바꿀 수 있는 항목만 허용한다 (권한·예산은 UI에서 변경 불가) */
 export const AgentPatchSchema = z
   .object({
-    name: z.string().trim().min(1).max(12),
+    name: AgentNameSchema,
+    role: AgentRoleSchema,
+    skills: AgentSkillsSchema,
+    systemPrompt: AgentPromptSchema,
     avatar: AvatarSchema,
     engine: EngineIdSchema.nullable(),
     model: z.string().max(80),
@@ -65,6 +82,21 @@ export const AgentPatchSchema = z
   .partial()
   .strict();
 export type AgentPatch = z.infer<typeof AgentPatchSchema>;
+
+/** 새 에이전트 만들기 입력 (권한·예산은 항상 기본값 — 화면에서 정할 수 없다) */
+export const NewAgentInputSchema = z
+  .object({
+    name: AgentNameSchema,
+    role: AgentRoleSchema,
+    skills: AgentSkillsSchema.default([]),
+    systemPrompt: AgentPromptSchema,
+    avatar: AvatarSchema,
+    engine: EngineIdSchema.nullable().default(null),
+  })
+  .strict();
+export type NewAgentInput = z.input<typeof NewAgentInputSchema>;
+
+export const MAX_ACTIVE_AGENTS = 12;
 
 export const AgentStatusSchema = z.enum(['idle', 'working', 'blocked', 'awaiting_approval', 'done']);
 export type AgentStatus = z.infer<typeof AgentStatusSchema>;
@@ -146,6 +178,8 @@ export const TaskSchema = z.object({
   createdAt: z.number(),
   updatedAt: z.number(),
   summary: z.string().optional(),
+  /** 이 업무에서 앱이 집계한 토큰 (모의 엔진이면 추정값) */
+  usage: z.object({ input: z.number(), output: z.number(), estimated: z.boolean() }).optional(),
 });
 export type Task = z.infer<typeof TaskSchema>;
 
@@ -162,6 +196,8 @@ export const SubmitTaskInputSchema = z.object({
     )
     .max(5, '첨부 파일은 5개까지 지원합니다.')
     .default([]),
+  /** 담당 에이전트를 직접 지정한다 (없으면 업무 종류에 따라 자동) */
+  agentId: z.string().regex(/^[a-z0-9-]{2,24}$/).optional(),
 });
 export type SubmitTaskInput = z.input<typeof SubmitTaskInputSchema>;
 
@@ -227,6 +263,8 @@ export const SettingsSchema = z.object({
   ollamaUrl: z.string().url().max(200),
   /** 검수 반려 시 다시 작성하는 최대 횟수 */
   reviewRounds: z.number().int().min(0).max(3),
+  /** 하루 토큰 한도 (0이면 한도 없음). 앱이 집계한 값 기준이며 실제 요금제 사용량과 다를 수 있다. */
+  dailyTokenBudget: z.number().int().min(0).max(100_000_000),
 });
 export type Settings = z.infer<typeof SettingsSchema>;
 
@@ -243,6 +281,7 @@ export const DEFAULT_SETTINGS: Settings = {
   ollamaModel: 'qwen2.5:7b',
   ollamaUrl: 'http://127.0.0.1:11434',
   reviewRounds: 2,
+  dailyTokenBudget: 300_000,
 };
 
 /* ───────── 스냅샷·이벤트 ───────── */
@@ -262,11 +301,68 @@ export interface Briefing {
   lines: string[];
 }
 
+export interface UsageSummary {
+  /** 오늘 날짜 (YYYY-MM-DD, 이 컴퓨터 시간대) */
+  date: string;
+  input: number;
+  output: number;
+  total: number;
+  budget: number;
+  /** 0 이상. 한도가 없으면 0 */
+  ratio: number;
+  level: 'none' | 'ok' | 'warn' | 'over';
+  /** 모의 엔진 값이 섞여 있으면 true (실제 사용량이 아니라 글자 수로 어림한 값) */
+  estimated: boolean;
+  byAgent: { agentId: string; total: number }[];
+  /** 최근 7일(오래된 날부터) */
+  week: { date: string; total: number }[];
+}
+
+/** NEIS(교육정보 개방포털)에서 찾은 우리 학교 — 학교 검색에서 고르면 자동으로 채워진다 */
+export const SchoolRefSchema = z
+  .object({
+    officeCode: z.string().regex(/^[A-Z]\d{2}$/, '교육청 코드가 올바르지 않습니다.'),
+    officeName: z.string().trim().max(30),
+    schoolCode: z.string().regex(/^\d{7}$/, '학교 코드는 숫자 7자리입니다.'),
+    schoolName: z.string().trim().min(1).max(40),
+    schoolKind: z.string().trim().max(20),
+  })
+  .strict();
+export type SchoolRef = z.infer<typeof SchoolRefSchema>;
+
+export const SchoolCardSchema = z
+  .object({
+    schoolName: z.string().trim().max(40),
+    myRole: z.string().trim().max(80),
+    tone: z.enum(['formal', 'friendly', 'concise']),
+    notes: z.string().trim().max(500),
+    /** NEIS 학교 코드(검색해서 고르면 자동 입력). 급식·시간표·학사일정 조회에 쓴다 */
+    neis: SchoolRefSchema.nullable(),
+    /** 학급 시간표 조회용 (담임·교과 모두 "보고 싶은 학급") */
+    grade: z.number().int().min(1).max(6),
+    classNo: z.number().int().min(1).max(40),
+  })
+  .strict();
+export type SchoolCard = z.infer<typeof SchoolCardSchema>;
+export const EMPTY_SCHOOL_CARD: SchoolCard = { schoolName: '', myRole: '', tone: 'formal', notes: '', neis: null, grade: 1, classNo: 1 };
+
+/** 업무 사이트 자동 로그인 진행 상황 (Electron에서만 발생) */
+export type LoginTarget = 'portal' | 'edufine' | 'neis' | 'gyodetong';
+export interface LoginProgress {
+  target: LoginTarget;
+  state: 'running' | 'manual' | 'done' | 'failed';
+  /** 화면에 그대로 보여 줘도 되는 문장 (암호·인증서 내용은 절대 넣지 않는다) */
+  message: string;
+  at: number;
+}
+
 export interface Snapshot {
   mode: 'demo' | 'live';
   platform: 'web' | 'electron';
   version: string;
   agents: AgentProfile[];
+  /** 삭제한 에이전트의 이름 (id → 이름). 지난 업무 기록 표시용 */
+  retired: Record<string, string>;
   runtime: Record<string, AgentRuntime>;
   tasks: Task[];
   approvals: Approval[];
@@ -274,14 +370,18 @@ export interface Snapshot {
   log: ActivityEntry[];
   settings: Settings;
   engines: Record<EngineId, EngineStatus>;
+  usage: UsageSummary;
+  schoolCard: SchoolCard;
 }
 
 export type StaffroomEvent =
   | { type: 'agent'; agentId: string; runtime: AgentRuntime }
-  | { type: 'agents'; agents: AgentProfile[] }
+  | { type: 'agents'; agents: AgentProfile[]; retired: Record<string, string> }
   | { type: 'task'; task: Task }
   | { type: 'approval'; approval: Approval }
   | { type: 'message'; message: Message }
   | { type: 'log'; entry: ActivityEntry }
   | { type: 'speech'; agentId: string; text: string; ttlMs: number }
-  | { type: 'settings'; settings: Settings };
+  | { type: 'settings'; settings: Settings }
+  | { type: 'usage'; usage: UsageSummary }
+  | { type: 'login'; progress: LoginProgress };

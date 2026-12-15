@@ -151,10 +151,10 @@ export interface PlanStep {
 }
 
 /** 분류 결과로 단계 계획을 만든다: 작성 → 검수 → (외부 작업이 있으면) 승인 */
-export function buildPlan(cls: Classification, agents: AgentProfile[]): PlanStep[] {
+export function buildPlan(cls: Classification, agents: AgentProfile[], ownerId?: string): PlanStep[] {
   const lead = agents.find((a) => a.roleKey === 'lead') ?? agents[0]!;
   const byRole = (rk: RoleKey) => agents.find((a) => a.roleKey === rk) ?? lead;
-  const owner = byRole(OWNER_BY_TYPE[cls.type]);
+  const owner = (ownerId ? agents.find((a) => a.id === ownerId) : undefined) ?? byRole(OWNER_BY_TYPE[cls.type]);
   const reviewer = byRole('review');
   const steps: PlanStep[] = [
     { key: 'execute', title: STEP_TITLE[cls.type], agentId: owner.id },

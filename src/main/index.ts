@@ -4,7 +4,7 @@
  * 보안 원칙: contextIsolation + sandbox, Node 통합 끔, 외부 이동·새 창·권한 요청 전부 거부,
  * IPC는 허용 목록 + 인자 검증 + 발신자 확인.
  */
-import { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, session } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, net, safeStorage, session } from 'electron';
 import { promises as fs } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -14,12 +14,16 @@ import { MockEngine } from '../core/engines/mock';
 import { OllamaEngine } from '../core/engines/ollama';
 import { EngineRegistry } from '../core/engines/registry';
 import { Orchestrator, type SettingsStore } from '../core/orchestrator';
+import { CachedNeis, NEIS_HUB, NeisClient, createNeisApi, type FetchLike } from '../core/neis';
 import { DEMO_SCENARIOS } from '../core/scenarios';
+import { isAllowedSiteUrl, TARGET_LABEL } from '../core/site-login';
 import { DEFAULT_SETTINGS, SettingsSchema, type Settings } from '../core/types';
 import { ClaudeCliEngine } from './claude-cli-engine';
 import { FsStorage } from './fs-storage';
 import { dispatch, type Handlers } from './ipc';
-import { SafeStorageCipher, SecretStore } from './secrets';
+import { LoginService, defaultAgentState, defaultCertNames } from './login-service';
+import { SiteWindow } from './site-driver';
+import { SafeStorageCipher, SecretStore, type SecretName } from './secrets';
 
 const isDev = !app.isPackaged && process.argv.includes('--dev');
 const indexFile = join(__dirname, '..', 'renderer', 'index.html');
@@ -28,6 +32,7 @@ const indexUrl = pathToFileURL(indexFile).href;
 let win: BrowserWindow | null = null;
 let orchestrator: Orchestrator | null = null;
 let quitting = false;
+let loginService: LoginService | null = null;
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -104,6 +109,43 @@ async function boot(): Promise<void> {
   });
   orchestrator = orch;
 
+  // NEIS 교육정보 개방포털 — 공개 학교 정보(급식·시간표·학사일정). Chromium 네트워크(net.fetch)로 시스템 프록시를 따른다.
+  let neisKey: string | undefined = (await secrets.get('neisKey').catch(() => null)) ?? undefined;
+  const neisFetch: FetchLike = (url, init) => {
+    if (!url.startsWith(NEIS_HUB)) throw new Error('허용되지 않은 주소');
+    return net.fetch(url, { signal: init.signal, headers: init.headers });
+  };
+  const neisSource = new CachedNeis(new NeisClient(neisFetch, () => neisKey));
+  const neisApi = createNeisApi(neisSource, () => orch.getSchoolCard());
+
+  // 업무 사이트 자동 로그인 — 로그인 창은 앱 화면과 분리된 세션에서 열린다
+  const sitePartition = 'persist:site-login';
+  const siteSession = session.fromPartition(sitePartition);
+  siteSession.setPermissionRequestHandler((_wc, permission, cb, details) => cb(permission.includes('local-network') && isAllowedSiteUrl(details.requestingUrl)));
+  siteSession.setPermissionCheckHandler((_wc, permission, origin) => permission.includes('local-network') && isAllowedSiteUrl(origin));
+  siteSession.on('will-download', (e) => e.preventDefault());
+  const login = new LoginService({
+    file: join(userData, 'login.json'),
+    platform: process.platform,
+    secrets,
+    cipherAvailable: () => cipher.available,
+    agentState: defaultAgentState,
+    certNames: defaultCertNames,
+    emit: (progress) => orch.events.emit({ type: 'login', progress }),
+    openWindow: (target) =>
+      new SiteWindow({
+        partition: sitePartition,
+        title: `업무 사이트 · ${TARGET_LABEL[target]}`,
+        confirmTakeover: async (message) => {
+          const opts = { type: 'question' as const, buttons: ['기존 접속 끊고 계속', '취소'], defaultId: 1, cancelId: 1, title: '다른 곳에서 접속 중', message: '다른 곳에서 이미 접속 중이에요.', detail: `계속하면 다른 곳(학교 PC 등)의 접속이 끊겨요.\n\n사이트 안내: ${message.slice(0, 160)}` };
+          const r = win && !win.isDestroyed() ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts);
+          return r.response === 0;
+        },
+      }),
+  });
+  await login.load();
+  loginService = login;
+
   const handlers: Partial<Handlers> = {
     getSnapshot: () => orch.getSnapshot(),
     submitTask: (input: never) => orch.submitTask(input),
@@ -112,6 +154,20 @@ async function boot(): Promise<void> {
     cancelTask: (id: string) => orch.cancelTask(id),
     chat: (agentId: string, text: string) => orch.chat(agentId, text),
     updateAgent: (id: string, patch: never) => orch.updateAgent(id, patch),
+    createAgent: (input: never) => orch.createAgent(input),
+    deleteAgent: (id: string) => orch.deleteAgent(id),
+    resetAgent: (id: string) => orch.resetAgent(id),
+    setSchoolCard: (card: never) => orch.setSchoolCard(card),
+    neisSearchSchools: (q: never) => neisApi.neisSearchSchools(q),
+    neisMeals: (q: never) => neisApi.neisMeals(q),
+    neisTimetable: (q: never) => neisApi.neisTimetable(q),
+    neisSchedule: (q: never) => neisApi.neisSchedule(q),
+    getLoginStatus: async () => login.status(await secrets.has('certPassword')),
+    saveLoginConfig: async (cfg: never) => {
+      await login.save(cfg);
+      return login.status(await secrets.has('certPassword'));
+    },
+    launchSite: (target: never) => login.launch(target),
     updateSettings: async (patch: never) => {
       const s = await orch.updateSettings(patch);
       current = s;
@@ -129,8 +185,16 @@ async function boot(): Promise<void> {
       await orch.updateSettings({ workspaceDir: dir });
       return dir;
     },
-    setSecret: (name: 'gemini', value: string) => secrets.set(name, value.trim()),
-    hasSecret: (name: 'gemini') => secrets.has(name),
+    setSecret: async (name: SecretName, value: string) => {
+      // 암호는 앞뒤 공백을 지우지 않는다(공백이 포함된 암호도 있을 수 있다). 인증키·API 키는 지운다.
+      await secrets.set(name, name === 'certPassword' ? value : value.trim());
+      if (name === 'neisKey') {
+        neisKey = value.trim() || undefined;
+        neisSource.clear();
+      }
+      if (name === 'certPassword') await login.passwordChanged();
+    },
+    hasSecret: (name: SecretName) => secrets.has(name),
   } as Partial<Handlers>;
 
   ipcMain.handle('staffroom:invoke', async (event, method: unknown, args: unknown) => {
@@ -207,5 +271,6 @@ app.on('before-quit', (e) => {
   quitting = true;
   const o = orchestrator;
   o.dispose();
+  loginService?.closeAll();
   void o.flush().finally(() => app.exit(0));
 });

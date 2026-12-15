@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { errMsg } from '@core/util';
-import { api, actions, toast, useStore } from '../store';
+import { agentName, api, actions, toast, useStore } from '../store';
+import { copyRich, printHtml, styledHtml } from '../richcopy';
 import { ApprovalCard } from './Approvals';
 import { Badge, Md, Modal, STEP_STATUS, dateTimeText } from './common';
 
@@ -19,8 +20,8 @@ function download(name: string, text: string): void {
 
 export function TaskPanel({ taskId }: { taskId: string }) {
   const task = useStore((s) => s.snap?.tasks.find((t) => t.id === taskId));
-  const agents = useStore((s) => s.snap?.agents);
-  const approvals = useStore((s) => s.snap?.approvals);
+  const snap = useStore((s) => s.snap);
+  const approvals = snap?.approvals;
   const [outPath, setOutPath] = useState<string | null>(null);
   const [content, setContent] = useState('');
   const [raw, setRaw] = useState(false);
@@ -51,7 +52,7 @@ export function TaskPanel({ taskId }: { taskId: string }) {
       </Modal>
     );
   }
-  const name = (id: string) => agents?.find((a) => a.id === id)?.name ?? id;
+  const name = (id: string) => agentName(snap, id);
   const pending = (approvals ?? []).filter((a) => a.taskId === task.id && a.status === 'pending');
   const canRetry = task.status === 'blocked' || task.status === 'failed';
   const canCancel = task.status !== 'done' && task.summary !== '취소되었습니다.';
@@ -74,6 +75,7 @@ export function TaskPanel({ taskId }: { taskId: string }) {
         <Badge kind={task.status === 'done' ? 'ok' : task.status === 'blocked' || task.status === 'failed' ? 'err' : 'info'}>{STEP_STATUS[task.status]}</Badge>
         {task.sensitivity >= 2 && <Badge kind="lock">🔒 학생 정보 · 비식별 처리됨</Badge>}
         <span className="muted small">접수 {dateTimeText(task.createdAt)}</span>
+        {task.usage && <span className="muted small" title={task.usage.estimated ? '모의 엔진: 글자 수로 어림한 값' : '엔진이 알려 준 값'}>· 토큰 {(task.usage.input + task.usage.output).toLocaleString('ko-KR')}{task.usage.estimated ? '(추정)' : ''}</span>}
       </div>
       {task.summary && <p className="summary">{task.summary}</p>}
       <details className="request">
@@ -119,12 +121,27 @@ export function TaskPanel({ taskId }: { taskId: string }) {
               className="btn ghost small"
               onClick={() => {
                 void navigator.clipboard?.writeText(content).then(
-                  () => toast('ok', '복사했어요.'),
+                  () => toast('ok', '글자만 복사했어요.'),
                   () => toast('err', '복사하지 못했어요.'),
                 );
               }}
             >
-              복사
+              글자 복사
+            </button>
+            <button
+              className="btn ghost small"
+              title="표·제목 서식을 유지한 채 복사해요. 한글·워드·메일에 붙여 넣어 보세요."
+              onClick={() => {
+                copyRich(styledHtml(content), content).then(
+                  () => toast('ok', '서식 그대로 복사했어요. 한글·워드·메일에 붙여 넣어 보세요.'),
+                  (e: unknown) => toast('err', errMsg(e)),
+                );
+              }}
+            >
+              서식 그대로 복사
+            </button>
+            <button className="btn ghost small" onClick={() => printHtml(styledHtml(content), task.title)}>
+              인쇄·PDF
             </button>
             <button className="btn ghost small" onClick={() => download(`${task.title}.md`, content)}>
               내려받기

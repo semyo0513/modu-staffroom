@@ -173,6 +173,28 @@ export function SettingsView() {
       )}
 
       <section className="panel">
+        <h2>토큰 사용량</h2>
+        <p className="small">
+          오늘 {snap.usage.total.toLocaleString('ko-KR')}토큰 사용 · 하루 한도 {settings.dailyTokenBudget > 0 ? `${settings.dailyTokenBudget.toLocaleString('ko-KR')}토큰` : '없음'}
+        </p>
+        <div className="row">
+          <button className="btn" onClick={() => actions.setOverlay('usage')}>
+            사용량 자세히 보기·한도 바꾸기
+          </button>
+        </div>
+      </section>
+
+      <section className="panel">
+        <h2>학교·업무 시스템</h2>
+        <p className="small muted">학교 선택(나이스 코드 자동 입력), 급식·시간표·학사일정, 에듀파인·나이스·교데통 자동 로그인은 ‘학교’ 화면에 있어요.</p>
+        <div className="row">
+          <button className="btn" onClick={() => actions.openSchool('meal')}>
+            학교 화면 열기
+          </button>
+        </div>
+      </section>
+
+      <section className="panel">
         <h2>화면</h2>
         <div className="row">
           <button className={`btn${theme === 'light' ? ' primary' : ' ghost'}`} onClick={() => actions.setTheme('light')}>
@@ -191,7 +213,7 @@ export function SettingsView() {
           <li>학생 이름·학번·연락처는 AI에게 보내기 전에 <strong>[학생001]</strong> 같은 표시로 바뀌고, 최종본에서만 이 컴퓨터에서 복원돼요. 규칙 기반이라 완벽하지 않아요 — 자유 서술 속 정보는 검수와 교사 확인이 필요해요.</li>
           <li>발송·상신·나이스 입력·캘린더 등록은 에이전트가 직접 하지 못해요. 항상 미리보기를 보고 <strong>교사가 승인</strong>해야 실행돼요.</li>
           <li>비밀번호·API 키·인증서 정보가 보이면 업무를 접수하지 않아요.</li>
-          <li>이 버전은 에듀파인·나이스에 연결하지 않아요. 승인해도 실제 발송은 일어나지 않아요(모의 실행).</li>
+          <li>에듀파인·나이스에는 <strong>로그인까지만</strong> 도와요. 에이전트가 결재·입력·발송을 직접 하지 못하고, 이 버전은 승인해도 실제 발송이 일어나지 않아요(모의 실행).</li>
         </ul>
         <p className="small muted">모두의 교무실 v{snap.version} · {web ? '웹 데모' : '데스크톱'}</p>
       </section>

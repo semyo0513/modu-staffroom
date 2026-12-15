@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { errMsg } from '@core/util';
 import { OfficeScene } from '../office/scene';
 import { actions, getState, sceneBus, useStore } from '../store';
+import { MAX_ACTIVE_AGENTS } from '@core/types';
+import { LevelBadge } from './AgentPanel';
 import { AGENT_STATUS, Avatar } from './common';
 
 export function OfficeView() {
@@ -11,6 +13,7 @@ export function OfficeView() {
   const hostRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<OfficeScene | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
+  const [ratio, setRatio] = useState('1040 / 680');
 
   useEffect(() => {
     const host = hostRef.current;
@@ -25,6 +28,7 @@ export function OfficeView() {
           reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
           still: new URLSearchParams(location.search).has('still'),
           onSelectAgent: (id) => actions.openAgent(id),
+          onWorldResize: (w, h) => setRatio(`${w} / ${h}`),
         });
         if (disposed) {
           scene.destroy();
@@ -62,7 +66,7 @@ export function OfficeView() {
   return (
     <section className="office" aria-label="사무실">
       <div className="stage-frame">
-        <div className="stage" ref={hostRef} />
+        <div className="stage" ref={hostRef} style={{ aspectRatio: ratio }} />
         {failed && (
           <div className="stage-fallback" role="status">
             그래픽을 표시할 수 없어 명단으로 대신 보여드려요. (이 브라우저에서 WebGL을 쓸 수 없는 것 같아요.)
@@ -91,11 +95,27 @@ export function OfficeView() {
                   <strong>{a.name}</strong>
                   <small>{a.role}</small>
                 </span>
-                <span className={`status-pill st-${st}`}>{AGENT_STATUS[st]}</span>
+                <span className="roster-badges">
+                  <span className={`status-pill st-${st}`}>{AGENT_STATUS[st]}</span>
+                  <LevelBadge agentId={a.id} />
+                </span>
               </button>
             </li>
           );
         })}
+        {(agents?.length ?? 0) < MAX_ACTIVE_AGENTS && (
+          <li>
+            <button className="roster-item add" onClick={() => actions.setOverlay('newAgent')}>
+              <span className="add-plus" aria-hidden="true">
+                ＋
+              </span>
+              <span className="roster-text">
+                <strong>새 에이전트</strong>
+                <small>이름·역할·지침을 정해 만들어요</small>
+              </span>
+            </button>
+          </li>
+        )}
       </ul>
     </section>
   );

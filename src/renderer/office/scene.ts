@@ -13,7 +13,9 @@ import {
   PALETTES,
   PANTRY_SPOTS,
   WORLD,
+  ROWS,
   seatFor,
+  setWorldFor,
   shade,
   type Palette,
   type SceneTheme,
@@ -26,6 +28,8 @@ export interface SceneOptions {
   /** 장면을 고정한다(자동 산책 없음) — 스크린샷·테스트용 */
   still: boolean;
   onSelectAgent(id: string): void;
+  /** 책상 줄이 늘거나 줄어 사무실 크기가 바뀌었다 */
+  onWorldResize?(w: number, h: number): void;
 }
 
 interface Envelope {
@@ -248,10 +252,10 @@ export class OfficeScene {
     this.actors.addChild(table);
 
     // 화분
-    for (const [x, y] of [[40, 160], [1000, 640], [760, 330], [40, 600]] as const) this.addPlant(x, y);
+    for (const [x, y] of [[40, 160], [1000, H - 40], [760, 330], [40, H - 80]] as const) this.addPlant(x, y);
 
-    // 책상 6개
-    for (let i = 0; i < 6; i++) this.addDesk(i);
+    // 책상 — 줄 수만큼 (한 줄 3개)
+    for (let i = 0; i < ROWS.length * 3; i++) this.addDesk(i);
   }
 
   private addPlant(x: number, y: number): void {
@@ -298,7 +302,27 @@ export class OfficeScene {
 
   /* ───────── 에이전트 ───────── */
 
+  /** 책상 번호 — 이미 앉은 사람은 그대로 두고, 새 사람은 비어 있는 가장 앞 자리에 앉힌다 */
+  private seatIndex = new Map<string, number>();
+
   setAgents(agents: AgentProfile[]): void {
+    const ids = new Set(agents.map((a) => a.id));
+    for (const id of [...this.seatIndex.keys()]) if (!ids.has(id)) this.seatIndex.delete(id);
+    const taken = new Set(this.seatIndex.values());
+    for (const a of agents) {
+      if (this.seatIndex.has(a.id)) continue;
+      let k = 0;
+      while (taken.has(k)) k++;
+      this.seatIndex.set(a.id, k);
+      taken.add(k);
+    }
+    const need = Math.max(agents.length, ...[...this.seatIndex.values()].map((k) => k + 1), 0);
+    if (setWorldFor(need)) {
+      this.buildRoom();
+      this.applyCamera();
+      this.opts.onWorldResize?.(WORLD.w, WORLD.h);
+      if (!this.actors.children.includes(this.dog.root)) this.actors.addChild(this.dog.root);
+    }
     const seen = new Set<string>();
     agents.forEach((a, i) => {
       seen.add(a.id);
@@ -306,7 +330,7 @@ export class OfficeScene {
       if (existing) {
         existing.setAgent(a);
       } else {
-        const person = new Person(a, seatFor(i), this.pal, this.opts.reducedMotion);
+        const person = new Person(a, seatFor(this.seatIndex.get(a.id) ?? i), this.pal, this.opts.reducedMotion);
         this.persons.set(a.id, person);
         this.actors.addChild(person.root);
         this.overlays.addChild(person.overlay);

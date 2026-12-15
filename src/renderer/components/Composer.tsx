@@ -1,8 +1,8 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { DemoScenario } from '@core/scenarios';
 import type { AttachmentKind } from '@core/types';
 import { errMsg } from '@core/util';
-import { api, toast, useStore } from '../store';
+import { actions, api, toast, useStore } from '../store';
 
 interface Att {
   name: string;
@@ -29,11 +29,31 @@ async function readAttachment(f: File): Promise<Att> {
 
 export function Composer() {
   const scenarios = useStore((s) => s.scenarios);
+  const agents = useStore((s) => s.snap?.agents);
+  const draft = useStore((s) => s.draft);
+  const [owner, setOwner] = useState('');
   const [text, setText] = useState('');
   const [atts, setAtts] = useState<Att[]>([]);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
+  const taRef = useRef<HTMLTextAreaElement>(null);
+  const seen = useRef(draft.nonce);
+
+  // 레시피·명령창에서 보낸 초안을 받는다
+  useEffect(() => {
+    if (draft.nonce === seen.current) return;
+    seen.current = draft.nonce;
+    setText(draft.text);
+    if (draft.agentId) setOwner(draft.agentId);
+    setNote('초안을 넣었어요. 빈칸이나 내용을 확인하고 업무 요청을 눌러 주세요.');
+    requestAnimationFrame(() => taRef.current?.focus());
+  }, [draft]);
+
+  // 담당으로 고른 에이전트가 삭제되면 자동 배정으로
+  useEffect(() => {
+    if (owner && !agents?.some((a) => a.id === owner)) setOwner('');
+  }, [agents, owner]);
 
   const load = (s: DemoScenario) => {
     setText(s.text);
@@ -61,7 +81,7 @@ export function Composer() {
     if (busy || text.trim().length < 2) return;
     setBusy(true);
     try {
-      const t = await api().submitTask({ text, attachments: atts });
+      const t = await api().submitTask({ text, attachments: atts, ...(owner ? { agentId: owner } : {}) });
       toast('ok', `접수했어요 (${t.type}${t.sensitivity >= 2 ? ' · 학생 정보 비식별 처리' : ''})`);
       setText('');
       setAtts([]);
@@ -88,11 +108,15 @@ export function Composer() {
             {s.label}
           </button>
         ))}
+        <button type="button" className="chip accent" onClick={() => actions.setOverlay('recipes')} title="빈칸만 채우면 되는 업무 문장 모음">
+          📋 업무 레시피
+        </button>
       </div>
       <label className="sr-only" htmlFor="task-text">
         업무 요청
       </label>
       <textarea
+        ref={taRef}
         id="task-text"
         value={text}
         maxLength={4000}
@@ -123,8 +147,21 @@ export function Composer() {
         <button type="button" className="btn ghost" onClick={() => fileRef.current?.click()}>
           파일 첨부
         </button>
+        <label className="owner-pick">
+          <span className="sr-only">담당 에이전트</span>
+          <select className="input" value={owner} onChange={(e) => setOwner(e.target.value)} title="맡길 에이전트를 직접 고를 수 있어요. 글 앞에 @이름 을 써도 돼요.">
+            <option value="">담당: 자동 배정</option>
+            {agents
+              ?.filter((a) => a.roleKey !== 'review')
+              .map((a) => (
+                <option key={a.id} value={a.id}>
+                  담당: {a.name} · {a.role}
+                </option>
+              ))}
+          </select>
+        </label>
         <span className="hint" aria-live="polite">
-          {note || '학생 이름·학번·연락처는 자동으로 비식별 처리돼요. 비밀번호·API 키는 입력하지 마세요.'}
+          {note || '학생 이름·학번·연락처는 자동으로 비식별 처리돼요. 비밀번호·API 키는 입력하지 마세요. (Ctrl+K: 빠른 명령)'}
         </span>
         <span className="grow" />
         <span className="count">{text.length}/4000</span>

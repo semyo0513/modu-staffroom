@@ -1,11 +1,29 @@
 /** 사무실 배치·색상표 — 장면(scene)과 캐릭터(person)가 함께 쓴다. */
 export type SceneTheme = 'light' | 'dark';
 
+/** 사무실 크기 — 에이전트가 7명 이상이면 책상 줄이 늘어나 세로로 길어진다 (setWorldFor로 갱신) */
 export const WORLD = { w: 1040, h: 680 };
 export const COLS = [170, 430, 690];
-export const ROWS = [270, 480];
+export const ROW_Y = [270, 480, 690, 900];
+export const ROWS: number[] = [270, 480];
 export const CORRIDOR_Y = 375;
 export const BOTTOM_AISLE_Y = 600;
+export const DESKS_PER_ROW = 3;
+export const MAX_DESKS = ROW_Y.length * DESKS_PER_ROW;
+
+/** 책상 줄 수 (최소 2줄) */
+export const rowsFor = (agentCount: number): number => Math.max(2, Math.min(ROW_Y.length, Math.ceil(agentCount / DESKS_PER_ROW)));
+
+/** 에이전트 수에 맞게 사무실 크기를 바꾼다. 바뀌었으면 true */
+export function setWorldFor(agentCount: number): boolean {
+  const rows = rowsFor(agentCount);
+  const h = 680 + (rows - 2) * 210;
+  if (WORLD.h === h && ROWS.length === rows) return false;
+  WORLD.h = h;
+  ROWS.length = 0;
+  ROWS.push(...ROW_Y.slice(0, rows));
+  return true;
+}
 export const PANTRY_ENTRY = { x: 812, y: CORRIDOR_Y };
 export const PANTRY_SPOTS = [
   { x: 872, y: 292 },
@@ -27,9 +45,9 @@ export interface Seat {
 
 export function seatFor(index: number): Seat {
   const col = index % 3;
-  const row = Math.floor(index / 3) % 2;
+  const row = Math.min(Math.floor(index / DESKS_PER_ROW), ROW_Y.length - 1);
   const dx = COLS[col]!;
-  const dy = ROWS[row]!;
+  const dy = ROW_Y[row]!;
   return { index, desk: { x: dx, y: dy }, seat: { x: dx, y: dy - 18 }, sideX: dx + 112 };
 }
 

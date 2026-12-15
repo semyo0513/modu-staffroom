@@ -14,10 +14,13 @@ const COLUMNS: { key: string; label: string; match: StepStatus[] }[] = [
 
 export function TaskCard({ task }: { task: Task }) {
   const agents = useStore((s) => s.snap?.agents);
-  const owner = agents?.find((a) => a.id === task.steps[0]?.agentId);
+  const retired = useStore((s) => s.snap?.retired);
+  const ownerId = task.steps[0]?.agentId;
+  const owner = agents?.find((a) => a.id === ownerId);
+  const ownerName = owner?.name ?? (ownerId ? retired?.[ownerId] : undefined);
   return (
     <button className={`task-card st-${task.status}`} onClick={() => actions.openTask(task.id)}>
-      <span className="task-title">{task.title}</span>
+      <span className="task-title" title={task.title}>{task.title}</span>
       <span className="task-meta">
         <Badge>{task.type}</Badge>
         {task.sensitivity >= 2 && (
@@ -28,10 +31,10 @@ export function TaskCard({ task }: { task: Task }) {
         {task.externalAction && <Badge kind="warn">{task.externalAction.label}</Badge>}
       </span>
       <span className="task-foot">
-        {owner && (
+        {ownerName && (
           <span className="who">
-            <Avatar agent={owner} size={22} />
-            {owner.name}
+            {owner && <Avatar agent={owner} size={22} />}
+            <span className="who-name">{ownerName}</span>
           </span>
         )}
         <span className="steps-dots" aria-label={`단계 ${task.steps.filter((s) => s.status === 'done').length}/${task.steps.length} 완료`}>

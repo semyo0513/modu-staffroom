@@ -4,10 +4,13 @@
 import { useSyncExternalStore } from 'react';
 import type { StaffroomApi } from '@core/api';
 import type { DemoScenario } from '@core/scenarios';
-import type { Snapshot, StaffroomEvent } from '@core/types';
+import type { LoginProgress, LoginTarget, Snapshot, StaffroomEvent } from '@core/types';
 import { Emitter, errMsg } from '@core/util';
 
-export type View = 'office' | 'board' | 'log' | 'settings';
+export type View = 'office' | 'board' | 'school' | 'log' | 'settings';
+/** 위에 겹쳐 뜨는 화면 (한 번에 하나) */
+export type SchoolSub = 'meal' | 'timetable' | 'schedule';
+export type Overlay = null | 'usage' | 'palette' | 'recipes' | 'newAgent';
 export type Theme = 'light' | 'dark';
 export interface Toast {
   id: number;
@@ -25,6 +28,15 @@ export interface UiState {
   theme: Theme;
   toasts: Toast[];
   scenarios: DemoScenario[];
+  overlay: Overlay;
+  /** 오버레이에 넘기는 값 (예: 열 레시피 id) */
+  overlayArg: string | null;
+  /** 학교 탭에서 보고 있는 정보 */
+  schoolSub: SchoolSub;
+  /** 업무 사이트 자동 로그인 진행 상황 (사이트별 마지막 메시지) */
+  login: Partial<Record<LoginTarget, LoginProgress>>;
+  /** 레시피·명령창에서 작성창으로 넘기는 초안. nonce가 바뀔 때마다 작성창이 받아 간다 */
+  draft: { text: string; agentId: string | null; nonce: number };
 }
 
 const THEME_KEY = 'modu-staffroom-theme';
@@ -52,6 +64,11 @@ let state: UiState = {
   theme: initialTheme(),
   toasts: [],
   scenarios: [],
+  overlay: null,
+  overlayArg: null,
+  schoolSub: 'meal',
+  login: {},
+  draft: { text: '', agentId: null, nonce: 0 },
 };
 const listeners = new Set<() => void>();
 let toastSeq = 1;
@@ -88,7 +105,9 @@ function reduce(snap: Snapshot, e: StaffroomEvent): Snapshot {
     case 'agent':
       return { ...snap, runtime: { ...snap.runtime, [e.agentId]: e.runtime } };
     case 'agents':
-      return { ...snap, agents: e.agents };
+      return { ...snap, agents: e.agents, retired: e.retired };
+    case 'usage':
+      return { ...snap, usage: e.usage };
     case 'task':
       return { ...snap, tasks: upsert(snap.tasks, e.task) };
     case 'approval':
@@ -114,6 +133,7 @@ export async function init(a: StaffroomApi): Promise<void> {
   apiRef = a;
   try {
     a.onEvent((e) => {
+      if (e.type === 'login') set({ login: { ...state.login, [e.progress.target]: e.progress } });
       if (state.snap) set({ snap: reduce(state.snap, e) });
       sceneBus.emit(e);
     });
@@ -137,4 +157,15 @@ export const actions = {
     set({ theme });
   },
   replaceSnapshot: (snap: Snapshot) => set({ snap }),
+  openSchool: (schoolSub: SchoolSub) => set({ view: 'school', schoolSub, overlay: null, overlayArg: null }),
+  setOverlay: (overlay: Overlay, arg: string | null = null) => set({ overlay, overlayArg: arg }),
+  /** 작성창에 요청문(과 담당 에이전트)을 채워 넣고 사무실 화면으로 보낸다 */
+  setDraft(text: string, agentId: string | null = null) {
+    set({ draft: { text, agentId, nonce: state.draft.nonce + 1 }, view: 'office', overlay: null, overlayArg: null });
+  },
 };
+
+/** 에이전트 이름 — 삭제한 에이전트도 지난 기록에는 이름이 남는다 */
+export function agentName(snap: Pick<Snapshot, 'agents' | 'retired'> | null | undefined, id: string): string {
+  return snap?.agents.find((a) => a.id === id)?.name ?? snap?.retired?.[id] ?? '(삭제된 에이전트)';
+}

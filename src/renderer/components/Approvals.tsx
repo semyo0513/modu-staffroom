@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import type { Approval } from '@core/types';
 import { errMsg } from '@core/util';
-import { api, actions, toast, useStore } from '../store';
+import { agentName, api, actions, toast, useStore } from '../store';
 import { Badge, Md, dateTimeText } from './common';
 
 export function ApprovalCard({ approval }: { approval: Approval }) {
   const task = useStore((s) => s.snap?.tasks.find((t) => t.id === approval.taskId));
-  const agent = useStore((s) => s.snap?.agents.find((a) => a.id === approval.agentId));
+  const agentLabel = useStore((s) => agentName(s.snap, approval.agentId));
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
@@ -38,7 +38,7 @@ export function ApprovalCard({ approval }: { approval: Approval }) {
         </button>
       )}
       <p className="small muted">
-        요청자 {agent?.name ?? approval.agentId} · 대상 {approval.target}
+        요청자 {agentLabel} · 대상 {approval.target}
       </p>
       <div className={`approval-preview${open ? ' open' : ''}`}>
         <Md text={open || !long ? approval.preview : approval.preview.slice(0, 500) + '\n\n…'} />

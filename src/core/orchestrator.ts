@@ -11,7 +11,7 @@
  *  3. 인증정보(등급 3)가 보이면 업무를 접수하지 않는다.
  */
 import { ActivityLog } from './activity-log';
-import { DEFAULT_AGENTS } from './agents';
+import { DEFAULT_AGENTS, DEFAULT_BUDGET, TONE_TEXT, defaultAgentById, fullSystemPrompt, stripCommonRules } from './agents';
 import { buildPlan, classify, containsSecret } from './classify';
 import { ConnectorHost } from './connectors';
 import { toolLabel } from './engines/claude-parser';
@@ -23,11 +23,16 @@ import { ID_GUARD } from './memory-guard';
 import { NoCipher, PiiVault, deidentifyCsv, type Cipher } from './pii';
 import { formatIssues, runReviewChecks } from './review';
 import { CircuitBreaker, SafetyGate } from './safety';
+import { UsageLedger } from './usage';
 import type { Storage } from './storage';
 import {
   AgentPatchSchema,
   AgentProfileSchema,
   ApprovalSchema,
+  MAX_ACTIVE_AGENTS,
+  NewAgentInputSchema,
+  SchoolCardSchema,
+  EMPTY_SCHOOL_CARD,
   SettingsPatchSchema,
   SettingsSchema,
   SubmitTaskInputSchema,
@@ -40,6 +45,8 @@ import {
   type Approval,
   type Briefing,
   type ExternalKind,
+  type NewAgentInput,
+  type SchoolCard,
   type Settings,
   type SettingsPatch,
   type Snapshot,
@@ -103,6 +110,7 @@ export function buildExecPrompt(p: {
   attachments: PromptAttachment[];
   memory: string;
   feedback?: string;
+  school?: string;
 }): string {
   const { task, agent } = p;
   const head = [
@@ -116,6 +124,7 @@ export function buildExecPrompt(p: {
     .join('\n');
 
   const parts = [head, `## 업무 요청\n${task.request}`];
+  if (p.school) parts.push(`## 학교 정보 (교사가 적어 둔 공통 정보)\n${p.school}`);
   if (p.memory) parts.push(`## 참고 메모리\n${p.memory}`);
   for (const a of p.attachments) {
     if (a.ref) {
@@ -157,6 +166,9 @@ export class Orchestrator {
   private tasks = new Map<string, Task>();
   private approvals = new Map<string, Approval>();
   private vault = new PiiVault();
+  private schoolCard: SchoolCard = { ...EMPTY_SCHOOL_CARD };
+  private readonly usage: UsageLedger;
+  private budgetNotified = new Set<string>();
 
   private readonly log: ActivityLog;
   private readonly hive: Hive;
@@ -188,6 +200,7 @@ export class Orchestrator {
       },
       save: async (s) => this.storage.write('config/settings.json', JSON.stringify(s, null, 2)),
     };
+    this.usage = new UsageLedger(this.clock);
     this.log = new ActivityLog(this.storage, this.clock, this.bus);
     this.hive = new Hive(this.storage, this.clock, this.bus);
     this.memory = new MemoryService(this.storage, this.clock, (t) => this.vault.deidentify(ID_GUARD(t)).text);
@@ -213,20 +226,29 @@ export class Orchestrator {
     }
     if (this.platform === 'web') this.settings.demoMode = true;
 
-    // 에이전트: 저장된 값 중 "화면에서 바꿀 수 있는 항목"만 적용한다 (권한·예산은 항상 코드의 기본값)
+    // 에이전트: 기본 6명은 "화면에서 바꿀 수 있는 항목"만, 직접 만든 에이전트는 검증 후 불러온다 (권한·예산은 항상 코드의 기본값)
     try {
       const raw = await this.storage.read('config/agents.json');
-      if (raw) {
-        const saved = JSON.parse(raw) as Record<string, unknown>[];
-        this.agents = DEFAULT_AGENTS.map((def) => {
-          const s = saved.find((x) => x && x.id === def.id);
-          if (!s) return { ...def };
-          const patch = AgentPatchSchema.safeParse({ name: s.name, avatar: s.avatar, engine: s.engine, model: s.model });
-          return patch.success ? { ...def, ...patch.data } : { ...def };
-        });
-      }
+      if (raw) this.agents = this.loadAgents(JSON.parse(raw) as unknown);
     } catch {
       /* 기본 에이전트 사용 */
+    }
+    // 학교 정보 카드
+    try {
+      const raw = await this.storage.read('config/school-card.json');
+      if (raw) {
+        const r = SchoolCardSchema.safeParse(JSON.parse(raw));
+        if (r.success) this.schoolCard = r.data;
+      }
+    } catch {
+      /* 빈 카드 */
+    }
+    // 토큰 사용량
+    try {
+      const raw = await this.storage.read('logs/usage.json');
+      if (raw) this.usage.load(JSON.parse(raw));
+    } catch {
+      /* 새로 시작 */
     }
     for (const a of this.agents) this.runtime.set(a.id, { status: 'idle', since: this.clock.now() });
 
@@ -419,6 +441,74 @@ export class Orchestrator {
     return a;
   }
 
+  private activeAgents(): AgentProfile[] {
+    return this.agents.filter((a) => !a.archived);
+  }
+
+  /** 삭제한 에이전트의 이름 — 지난 업무 기록에 이름을 계속 보여 주기 위해 */
+  private retiredNames(): Record<string, string> {
+    return Object.fromEntries(this.agents.filter((a) => a.archived).map((a) => [a.id, a.name]));
+  }
+
+  /** 저장된 에이전트 설정을 검증해 불러온다 (기본 6명: 바꿀 수 있는 항목만 / 직접 만든 에이전트: 전체 검증, 권한·예산은 기본값) */
+  private loadAgents(raw: unknown): AgentProfile[] {
+    const saved = (Array.isArray(raw) ? raw : []).filter((x): x is Record<string, unknown> => !!x && typeof x === 'object');
+    const out: AgentProfile[] = DEFAULT_AGENTS.map((def) => {
+      const s = saved.find((x) => x.id === def.id);
+      if (!s) return { ...def };
+      let a: AgentProfile = { ...def };
+      for (const key of ['name', 'role', 'skills', 'systemPrompt', 'avatar', 'engine', 'model'] as const) {
+        let v = s[key];
+        if (v === undefined) continue; // 저장본에 없는 항목은 기본값을 유지한다
+        if (key === 'systemPrompt' && typeof v === 'string') v = stripCommonRules(v);
+        const r = AgentPatchSchema.safeParse({ [key]: v });
+        if (r.success) a = { ...a, ...r.data };
+      }
+      return a;
+    });
+    const ids = new Set(out.map((a) => a.id));
+    for (const s of saved) {
+      if (s.roleKey !== 'custom' || typeof s.id !== 'string' || ids.has(s.id) || out.length >= 40) continue;
+      const candidate = {
+        id: s.id,
+        name: s.name,
+        role: s.role,
+        roleKey: 'custom',
+        engine: s.engine ?? null,
+        model: typeof s.model === 'string' ? s.model : undefined,
+        avatar: s.avatar,
+        permissions: ['L0', 'L1'],
+        skills: s.skills ?? [],
+        budget: { ...DEFAULT_BUDGET },
+        systemPrompt: typeof s.systemPrompt === 'string' ? stripCommonRules(s.systemPrompt) : '',
+        archived: s.archived === true ? true : undefined,
+      };
+      const r = AgentProfileSchema.safeParse(candidate);
+      if (r.success) {
+        out.push(r.data);
+        ids.add(r.data.id);
+      }
+    }
+    return out;
+  }
+
+  private persistAgents(): void {
+    this.enqueueWrite(() => this.storage.write('config/agents.json', JSON.stringify(this.agents, null, 2)));
+    this.bus.emit({ type: 'agents', agents: this.activeAgents().map((a) => ({ ...a, avatar: { ...a.avatar }, skills: [...a.skills] })), retired: this.retiredNames() });
+  }
+
+  /** 이름·역할·지침에 인증정보나 연락처가 들어가지 않게 막는다 (지침은 외부 AI로 전송될 수 있다) */
+  private assertSafeText(...texts: string[]): void {
+    const all = texts.join('\n');
+    if (containsSecret(all)) throw new UserError('비밀번호·키처럼 보이는 내용이 있어 저장하지 않았어요. 해당 부분을 지워 주세요.');
+    if (ID_GUARD(all) !== all) throw new UserError('전화번호·메일·주민번호처럼 보이는 내용은 넣을 수 없어요. 지워 주세요.');
+  }
+
+  private assertNameFree(name: string, exceptId?: string): void {
+    if (['교사', '시스템', '전체'].includes(name)) throw new UserError('이 이름은 앱에서 쓰고 있어서 사용할 수 없어요.');
+    if (this.activeAgents().some((a) => a.id !== exceptId && a.name.toLowerCase() === name.toLowerCase())) throw new UserError('같은 이름의 에이전트가 이미 있어요. 다른 이름을 써 주세요.');
+  }
+
   private lock<T>(agentId: string, fn: () => Promise<T>): Promise<T> {
     const prev = this.locks.get(agentId) ?? Promise.resolve();
     const run = prev.then(fn, fn);
@@ -437,7 +527,23 @@ export class Orchestrator {
   async submitTask(input: SubmitTaskInput): Promise<Task> {
     const parsed = SubmitTaskInputSchema.safeParse(input);
     if (!parsed.success) throw new UserError(parsed.error.issues[0]?.message ?? '입력이 올바르지 않습니다.');
-    const { text, attachments } = parsed.data;
+    const { attachments } = parsed.data;
+    let text = parsed.data.text;
+    let ownerId = parsed.data.agentId;
+    if (!ownerId) {
+      // "@소담 알림장 써줘" 처럼 이름으로 불러서 담당을 지정할 수 있다
+      const m = /^@([가-힣A-Za-z0-9_-]{1,12})\s+([\s\S]+)$/.exec(text.trim());
+      const named = m ? this.activeAgents().find((a) => a.name === m[1]) : undefined;
+      if (m && named) {
+        ownerId = named.id;
+        text = m[2]!.trim();
+      }
+    }
+    if (ownerId) {
+      const chosen = this.activeAgents().find((a) => a.id === ownerId);
+      if (!chosen) throw new UserError('담당으로 고른 에이전트를 찾을 수 없어요.');
+      if (chosen.roleKey === 'review') throw new UserError('검수 담당은 작성 업무를 맡을 수 없어요. 다른 에이전트를 골라 주세요.');
+    }
 
     // 인증정보 차단 (요청문·첨부 모두)
     const cls = classify(
@@ -462,7 +568,7 @@ export class Orchestrator {
     const request = pii ? this.vault.deidentify(text).text : text;
     if (pii) this.saveVault();
 
-    const plan = buildPlan(cls, this.agents);
+    const plan = buildPlan(cls, this.activeAgents(), ownerId);
     const now = this.clock.now();
     const task: Task = {
       id,
@@ -595,6 +701,8 @@ export class Orchestrator {
       const resolved = await this.engines.resolve({ preferred: agent.engine, settings: this.settings, sensitivity: task.sensitivity });
       if ('error' in resolved) return this.block(task, step, agent, resolved.error);
       const engine = resolved.engine;
+      const overBudget = this.budgetBlock(engine.id);
+      if (overBudget) return this.block(task, step, agent, overBudget);
 
       const outPath = `outputs/${task.id}/draft-v${attempt}.md`;
       const gate = this.gate.check({
@@ -621,12 +729,14 @@ export class Orchestrator {
         } else atts.push({ name: a.name, kind: a.kind, content });
       }
       const memory = await this.memory.contextFor(agent.id, task.request);
-      const prompt = buildExecPrompt({ task, agent, attempt, attachments: atts, memory, feedback });
+      const prompt = buildExecPrompt({ task, agent, attempt, attachments: atts, memory, feedback, school: this.schoolContext() });
 
       const ac = new AbortController();
       this.aborts.set(task.id, ac);
       const breaker = new CircuitBreaker({ maxTokens: agent.budget.maxTokens, maxMinutes: agent.budget.maxMinutes }, this.clock);
       let tripped: string | null = null;
+      let streamedIn = 0;
+      let streamedOut = 0;
       const timer = setTimeout(() => {
         tripped = `작업 시간 한도(${agent.budget.maxMinutes}분)를 넘었습니다.`;
         ac.abort();
@@ -635,6 +745,8 @@ export class Orchestrator {
         if (e.type === 'status') this.speak(agent.id, e.label);
         else if (e.type === 'tool') this.speak(agent.id, toolLabel(e.name));
         else if (e.type === 'tokens') {
+          streamedIn += e.input;
+          streamedOut += e.output;
           breaker.addTokens(e.input + e.output);
           const c = breaker.check();
           if (c.tripped && !tripped) {
@@ -657,7 +769,7 @@ export class Orchestrator {
         result = await engine.run({
           agent,
           taskId: task.id,
-          system: agent.systemPrompt,
+          system: fullSystemPrompt(agent),
           prompt,
           sensitivity: task.sensitivity,
           cwd,
@@ -667,11 +779,16 @@ export class Orchestrator {
         });
       } catch (e) {
         breaker.recordError();
+        this.recordUsage(agent, task, engine.id, streamedIn, streamedOut);
         if (this.cancelled.has(task.id)) return;
         return this.block(task, step, agent, tripped ?? errMsg(e), 'failed');
       } finally {
         clearTimeout(timer);
         this.aborts.delete(task.id);
+      }
+      {
+        const used = result.usage.inputTokens + result.usage.outputTokens;
+        this.recordUsage(agent, task, engine.id, used > 0 ? result.usage.inputTokens : streamedIn, used > 0 ? result.usage.outputTokens : streamedOut);
       }
       if (this.cancelled.has(task.id)) return;
 
@@ -919,17 +1036,20 @@ export class Orchestrator {
     return this.lock(agent.id, async () => {
       const resolved = await this.engines.resolve({ preferred: agent.engine, settings: this.settings, sensitivity: cls.sensitivity });
       if ('error' in resolved) throw new UserError(resolved.error);
+      const overBudget = this.budgetBlock(resolved.engine.id);
+      if (overBudget) throw new UserError(overBudget);
       this.setRuntime(agent.id, { status: 'working', speech: '생각하는 중…' });
       try {
         const memory = await this.memory.contextFor(agent.id, safe);
         const res = await resolved.engine.run({
           agent,
           taskId: null,
-          system: agent.systemPrompt,
-          prompt: `[대화]\n${safe}${memory ? `\n\n## 참고 메모리\n${memory}` : ''}`,
+          system: fullSystemPrompt(agent),
+          prompt: `[대화]\n${safe}${memory ? `\n\n## 참고 메모리\n${memory}` : ''}${this.schoolContext() ? `\n\n## 학교 정보\n${this.schoolContext()}` : ''}`,
           sensitivity: cls.sensitivity,
           model: agent.model,
         });
+        this.recordUsage(agent, null, resolved.engine.id, res.usage.inputTokens, res.usage.outputTokens);
         await this.log.add({ actor: agent.name, event: '대화', detail: `${resolved.engine.label}로 답변`, piiAccess: pii });
         return this.re(res.text.trim());
       } finally {
@@ -940,14 +1060,134 @@ export class Orchestrator {
 
   async updateAgent(id: string, patch: AgentPatch): Promise<void> {
     const r = AgentPatchSchema.safeParse(patch);
-    if (!r.success) throw new UserError('변경할 수 없는 항목이 포함되어 있습니다.');
-    const idx = this.agents.findIndex((a) => a.id === id);
+    if (!r.success) throw new UserError(r.error.issues[0]?.message ?? '변경할 수 없는 항목이 포함되어 있습니다.');
+    const idx = this.agents.findIndex((a) => a.id === id && !a.archived);
     if (idx < 0) throw new UserError('에이전트를 찾을 수 없습니다.');
-    const next = { ...this.agents[idx]!, ...r.data };
-    if (!AgentProfileSchema.safeParse(next).success) throw new UserError('입력값이 올바르지 않습니다.');
-    this.agents[idx] = next;
-    this.enqueueWrite(() => this.storage.write('config/agents.json', JSON.stringify(this.agents, null, 2)));
-    this.bus.emit({ type: 'agents', agents: this.agents.map((a) => ({ ...a })) });
+    const d = r.data;
+    if (d.name !== undefined) this.assertNameFree(d.name, id);
+    this.assertSafeText(d.name ?? '', d.role ?? '', d.systemPrompt ?? '', ...(d.skills ?? []));
+    const next = { ...this.agents[idx]!, ...d };
+    const ok = AgentProfileSchema.safeParse(next);
+    if (!ok.success) throw new UserError('입력값이 올바르지 않습니다.');
+    this.agents[idx] = ok.data;
+    this.persistAgents();
+    await this.log.add({ actor: '교사', event: '에이전트 수정', detail: `${ok.data.name}: ${Object.keys(d).join(', ')}` });
+  }
+
+  async createAgent(input: NewAgentInput): Promise<AgentProfile> {
+    const p = NewAgentInputSchema.safeParse(input);
+    if (!p.success) throw new UserError(p.error.issues[0]?.message ?? '입력값이 올바르지 않습니다.');
+    const d = p.data;
+    if (this.activeAgents().length >= MAX_ACTIVE_AGENTS) throw new UserError(`에이전트는 ${MAX_ACTIVE_AGENTS}명까지 만들 수 있어요. 안 쓰는 에이전트를 삭제한 뒤 다시 만들어 주세요.`);
+    this.assertNameFree(d.name);
+    this.assertSafeText(d.name, d.role, d.systemPrompt, ...d.skills);
+    let id = '';
+    do id = `c-${Math.random().toString(36).slice(2, 8).padEnd(6, '0')}`;
+    while (this.agents.some((a) => a.id === id));
+    const agent: AgentProfile = {
+      id,
+      name: d.name,
+      role: d.role,
+      roleKey: 'custom',
+      engine: d.engine,
+      avatar: d.avatar,
+      permissions: ['L0', 'L1'], // 직접 만든 에이전트는 파일 쓰기(작업 폴더 안)까지만. 외부 작업은 항상 교사 승인.
+      skills: d.skills,
+      budget: { ...DEFAULT_BUDGET },
+      systemPrompt: d.systemPrompt,
+    };
+    this.agents.push(agent);
+    this.runtime.set(id, { status: 'idle', since: this.clock.now() });
+    this.persistAgents();
+    await this.log.add({ actor: '교사', event: '에이전트 생성', detail: `${agent.name} (${agent.role})` });
+    return { ...agent };
+  }
+
+  async deleteAgent(id: string): Promise<void> {
+    const a = this.agents.find((x) => x.id === id && !x.archived);
+    if (!a) throw new UserError('에이전트를 찾을 수 없습니다.');
+    if (a.roleKey !== 'custom') throw new UserError('기본 에이전트는 삭제할 수 없어요. 이름과 지침을 바꾸거나 "기본값으로 되돌리기"를 쓰세요.');
+    const busy = [...this.tasks.values()].some((t) => t.status !== 'done' && t.status !== 'failed' && t.steps.some((s) => s.agentId === id && s.status !== 'done'));
+    if (busy) throw new UserError('이 에이전트가 맡은 업무가 진행 중이에요. 끝나거나 취소된 뒤에 삭제해 주세요.');
+    // 지난 업무 기록에 이름이 남도록 완전히 지우지 않고 숨긴다
+    a.archived = true;
+    this.runtime.delete(id);
+    this.persistAgents();
+    await this.log.add({ actor: '교사', event: '에이전트 삭제', detail: a.name });
+  }
+
+  async resetAgent(id: string): Promise<void> {
+    const def = defaultAgentById(id);
+    const idx = this.agents.findIndex((a) => a.id === id);
+    if (!def || idx < 0) throw new UserError('기본 에이전트만 처음 상태로 되돌릴 수 있어요.');
+    this.assertNameFree(def.name, id);
+    this.agents[idx] = { ...def, avatar: { ...def.avatar }, skills: [...def.skills] };
+    this.persistAgents();
+    await this.log.add({ actor: '교사', event: '에이전트 초기화', detail: def.name });
+  }
+
+  /* ───────── 학교 정보 카드 ───────── */
+
+  async setSchoolCard(card: SchoolCard): Promise<SchoolCard> {
+    const r = SchoolCardSchema.safeParse(card);
+    if (!r.success) throw new UserError('학교 정보 입력값이 올바르지 않습니다. 글자 수를 확인해 주세요.');
+    this.assertSafeText(r.data.schoolName, r.data.myRole, r.data.notes);
+    this.schoolCard = { ...r.data, neis: r.data.neis ? { ...r.data.neis } : null };
+    this.enqueueWrite(() => this.storage.write('config/school-card.json', JSON.stringify(this.schoolCard, null, 2)));
+    await this.log.add({ actor: '교사', event: '학교 정보 저장', detail: '학교 정보 카드를 바꿨습니다.' });
+    return this.getSchoolCard();
+  }
+
+  getSchoolCard(): SchoolCard {
+    return { ...this.schoolCard, neis: this.schoolCard.neis ? { ...this.schoolCard.neis } : null };
+  }
+
+  /** 모든 에이전트에게 함께 전달하는 짧은 학교 정보 (비어 있으면 빈 문자열) */
+  private schoolContext(): string {
+    const c = this.schoolCard;
+    const lines: string[] = [];
+    if (c.schoolName) lines.push(`- 학교: ${c.schoolName}`);
+    if (c.myRole) lines.push(`- 요청한 교사의 담당: ${c.myRole}`);
+    if (lines.length || c.notes) lines.push(`- 문서 말투: ${TONE_TEXT[c.tone]}`);
+    if (c.notes) lines.push(`- 참고: ${c.notes.replace(/\s+/g, ' ')}`);
+    return lines.join('\n');
+  }
+
+  /* ───────── 토큰 사용량 ───────── */
+
+  private budgetBlock(engineId: string): string | null {
+    const b = this.settings.dailyTokenBudget;
+    if (engineId === 'mock' || b <= 0 || this.usage.todayTotal() < b) return null;
+    return `오늘 토큰 한도(${b.toLocaleString('ko-KR')})에 도달해 새 작업을 시작하지 않았어요. '사용량'에서 한도를 올리거나 내일 다시 시도해 주세요.`;
+  }
+
+  private recordUsage(agent: AgentProfile, task: Task | null, engineId: string, input: number, output: number): void {
+    const estimated = engineId === 'mock';
+    if (!(input > 0 || output > 0)) return;
+    this.usage.add(agent.id, input, output, estimated);
+    if (task) {
+      const u = task.usage ?? { input: 0, output: 0, estimated: false };
+      u.input += Math.max(0, Math.floor(input));
+      u.output += Math.max(0, Math.floor(output));
+      u.estimated = u.estimated || estimated;
+      task.usage = u;
+    }
+    this.enqueueWrite(() => this.storage.write('logs/usage.json', JSON.stringify(this.usage.toJSON())));
+    const sum = this.usage.summary(this.settings.dailyTokenBudget);
+    this.bus.emit({ type: 'usage', usage: sum });
+    if (!estimated && sum.budget > 0) {
+      const notes: [string, boolean, string, string][] = [
+        ['warn', sum.level === 'warn' || sum.level === 'over', '토큰 사용량 주의', `오늘 한도의 ${Math.round(sum.ratio * 100)}%를 썼어요.`],
+        ['over', sum.level === 'over', '토큰 한도 도달', '오늘 한도를 모두 썼어요. 새 작업은 한도를 올리기 전까지 시작하지 않아요.'],
+      ];
+      for (const [key, cond, event, detail] of notes) {
+        const k = `${sum.date}:${key}`;
+        if (cond && !this.budgetNotified.has(k)) {
+          this.budgetNotified.add(k);
+          void this.log.add({ actor: '시스템', event, detail, level: 'warn' });
+        }
+      }
+    }
   }
 
   async updateSettings(patch: SettingsPatch): Promise<Settings> {
@@ -965,6 +1205,7 @@ export class Orchestrator {
     }
     await this.log.add({ actor: '교사', event: '설정 변경', detail: Object.keys(p.data).join(', ') });
     this.bus.emit({ type: 'settings', settings: { ...this.settings } });
+    if (p.data.dailyTokenBudget !== undefined) this.bus.emit({ type: 'usage', usage: this.usage.summary(this.settings.dailyTokenBudget) });
     return { ...this.settings };
   }
 
@@ -1012,7 +1253,8 @@ export class Orchestrator {
       mode: this.settings.demoMode ? 'demo' : 'live',
       platform: this.platform,
       version: this.version,
-      agents: this.agents.map((a) => ({ ...a })),
+      agents: this.activeAgents().map((a) => ({ ...a, avatar: { ...a.avatar }, skills: [...a.skills] })),
+      retired: this.retiredNames(),
       runtime: Object.fromEntries(this.runtime),
       tasks: [...this.tasks.values()].sort((a, b) => a.createdAt - b.createdAt).map((t) => this.presentTask(t)),
       approvals: [...this.approvals.values()].sort((a, b) => a.createdAt - b.createdAt).map((a) => this.presentApproval(a)),
@@ -1020,6 +1262,8 @@ export class Orchestrator {
       log: this.log.recent(300).map((e) => ({ ...e, detail: this.re(e.detail) })),
       settings: { ...this.settings },
       engines: await this.engines.status(),
+      usage: this.usage.summary(this.settings.dailyTokenBudget),
+      schoolCard: this.getSchoolCard(),
     };
   }
 

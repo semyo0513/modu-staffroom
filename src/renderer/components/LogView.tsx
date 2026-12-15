@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useStore } from '../store';
+import { agentName, useStore } from '../store';
 import { Md, timeText } from './common';
 
 type Filter = 'all' | 'warn' | 'pii' | 'messages';
@@ -7,9 +7,9 @@ type Filter = 'all' | 'warn' | 'pii' | 'messages';
 export function LogView() {
   const log = useStore((s) => s.snap?.log);
   const messages = useStore((s) => s.snap?.messages);
-  const agents = useStore((s) => s.snap?.agents);
+  const snap = useStore((s) => s.snap);
   const [filter, setFilter] = useState<Filter>('all');
-  const name = (id: string) => agents?.find((a) => a.id === id)?.name ?? id;
+  const name = (id: string) => agentName(snap, id);
   const rows = useMemo(() => {
     const l = [...(log ?? [])].reverse();
     if (filter === 'warn') return l.filter((e) => e.level !== 'info');

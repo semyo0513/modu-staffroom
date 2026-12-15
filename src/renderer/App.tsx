@@ -3,16 +3,22 @@ import { AgentPanel } from './components/AgentPanel';
 import { ApprovalList } from './components/Approvals';
 import { Board } from './components/Board';
 import { Briefing } from './components/Briefing';
+import { CommandPalette } from './components/CommandPalette';
 import { Composer } from './components/Composer';
 import { LogView } from './components/LogView';
+import { NewAgentModal } from './components/NewAgent';
 import { OfficeView } from './components/OfficeView';
+import { RecipeGallery } from './components/Recipes';
+import { SchoolPanel } from './components/SchoolPanel';
 import { SettingsView } from './components/SettingsView';
 import { TaskPanel } from './components/TaskPanel';
-import { actions, useStore, type View } from './store';
+import { UsageGauge, UsageModal } from './components/Usage';
+import { actions, getState, useStore, type View } from './store';
 
 const TABS: { id: View; label: string }[] = [
   { id: 'office', label: '사무실' },
   { id: 'board', label: '업무 보드' },
+  { id: 'school', label: '학교' },
   { id: 'log', label: '기록' },
   { id: 'settings', label: '설정' },
 ];
@@ -28,11 +34,24 @@ export function App() {
   const taskId = useStore((s) => s.taskId);
   const theme = useStore((s) => s.theme);
   const toasts = useStore((s) => s.toasts);
+  const overlay = useStore((s) => s.overlay);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#14201a' : '#f4efe4');
   }, [theme]);
+
+  // Ctrl/Cmd+K — 빠른 명령창
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        actions.setOverlay(getState().overlay === 'palette' ? null : 'palette');
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, []);
 
   const pending = useMemo(() => (snap?.approvals ?? []).filter((a) => a.status === 'pending').length, [snap?.approvals]);
   const open = useMemo(() => (snap?.tasks ?? []).filter((t) => t.status !== 'done' && t.status !== 'failed').length, [snap?.tasks]);
@@ -67,6 +86,10 @@ export function App() {
           ))}
         </nav>
         <div className="top-right">
+          <UsageGauge />
+          <button className="icon-btn" aria-label="빠른 명령 (Ctrl+K)" title="빠른 명령 (Ctrl+K)" onClick={() => actions.setOverlay('palette')}>
+            ⌕
+          </button>
           {pending > 0 && (
             <button className="btn warn small" onClick={() => actions.setView('office')} aria-label={`승인 대기 ${pending}건`}>
               ✋ 승인 {pending}
@@ -106,6 +129,7 @@ export function App() {
           </div>
         )}
         {view === 'board' && <Board />}
+        {view === 'school' && <SchoolPanel />}
         {view === 'log' && <LogView />}
         {view === 'settings' && <SettingsView />}
       </main>
@@ -117,6 +141,10 @@ export function App() {
 
       {agentId && <AgentPanel agentId={agentId} key={agentId} />}
       {taskId && <TaskPanel taskId={taskId} key={taskId} />}
+      {overlay === 'usage' && <UsageModal />}
+      {overlay === 'recipes' && <RecipeGallery key={getState().overlayArg ?? 'all'} />}
+      {overlay === 'newAgent' && <NewAgentModal />}
+      {overlay === 'palette' && <CommandPalette />}
 
       <div className="toasts" role="status" aria-live="polite">
         {toasts.map((t) => (

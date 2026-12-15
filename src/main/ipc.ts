@@ -7,11 +7,15 @@
  *   그 외 내부 오류는 일반 문구로 바꾼다(경로·스택 노출 방지).
  */
 import { z } from 'zod';
-import { API_METHODS, type ApiMethod } from '../core/api';
-import { AgentPatchSchema, SettingsPatchSchema, SubmitTaskInputSchema } from '../core/types';
+import { API_METHODS, SECRET_NAMES, type ApiMethod } from '../core/api';
+import { YMD } from '../core/neis';
+import { LoginConfigSchema } from '../core/site-login';
+import { AgentPatchSchema, NewAgentInputSchema, SchoolCardSchema, SettingsPatchSchema, SubmitTaskInputSchema } from '../core/types';
 
 const Id = z.string().min(1).max(80);
 const OutputPath = z.string().min(1).max(400);
+const Secret = z.enum(SECRET_NAMES);
+const DateRange = z.object({ from: z.string().regex(YMD), to: z.string().regex(YMD) }).strict();
 
 export const ARG_SCHEMAS: Record<ApiMethod, z.ZodTuple<[z.ZodTypeAny, ...z.ZodTypeAny[]] | []>> = {
   getSnapshot: z.tuple([]),
@@ -21,14 +25,25 @@ export const ARG_SCHEMAS: Record<ApiMethod, z.ZodTuple<[z.ZodTypeAny, ...z.ZodTy
   cancelTask: z.tuple([Id]),
   chat: z.tuple([Id, z.string().max(4000)]),
   updateAgent: z.tuple([Id, AgentPatchSchema]),
+  createAgent: z.tuple([NewAgentInputSchema]),
+  deleteAgent: z.tuple([Id]),
+  resetAgent: z.tuple([Id]),
+  setSchoolCard: z.tuple([SchoolCardSchema]),
+  neisSearchSchools: z.tuple([z.object({ officeCode: z.string().regex(/^[A-Z]\d{2}$/).optional(), name: z.string().trim().min(1).max(30) }).strict()]),
+  neisMeals: z.tuple([DateRange]),
+  neisTimetable: z.tuple([DateRange]),
+  neisSchedule: z.tuple([DateRange]),
+  getLoginStatus: z.tuple([]),
+  saveLoginConfig: z.tuple([LoginConfigSchema]),
+  launchSite: z.tuple([z.enum(['portal', 'edufine', 'neis', 'gyodetong'])]),
   updateSettings: z.tuple([SettingsPatchSchema]),
   getBriefing: z.tuple([]),
   readOutput: z.tuple([OutputPath, z.boolean()]),
   scenarios: z.tuple([]),
   refreshEngines: z.tuple([]),
   pickWorkspace: z.tuple([]),
-  setSecret: z.tuple([z.literal('gemini'), z.string().max(400)]),
-  hasSecret: z.tuple([z.literal('gemini')]),
+  setSecret: z.tuple([Secret, z.string().max(400)]),
+  hasSecret: z.tuple([Secret]),
 };
 
 export type Envelope = { ok: true; value: unknown } | { ok: false; error: string };
