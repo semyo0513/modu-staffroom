@@ -49,6 +49,25 @@ describe('runLogin', () => {
     expect(JSON.stringify(r)).not.toContain('pw-1234');
   });
 
+  it('입력칸에 들어간 글자 수가 다르면 제출하지 않고 칸을 비운다', async () => {
+    const p = new FakePage();
+    p.typedLoss = 2;
+    const r = await runLogin(p, 'portal', ctxOf(), hooks(), FAST);
+    expect(r.state).toBe('manual');
+    expect(r.message).toMatch(/제출하지 않았/);
+    expect(p.log).not.toContain('enter');
+    expect(p.cleared).toBe(1);
+  });
+
+  it('첫 클릭이 무시돼 인증서 창이 안 뜨면 버튼을 한 번 더 누른다 (암호는 한 번)', async () => {
+    const p = new FakePage();
+    p.ignoreClicks = 1;
+    const r = await runLogin(p, 'portal', ctxOf(), hooks(), FAST);
+    expect(r.state).toBe('done');
+    expect(p.log.filter((x) => x === 'click button')).toHaveLength(2);
+    expect(p.typed).toHaveLength(1);
+  });
+
   it('이미 로그인된 상태면 암호를 넣지 않는다', async () => {
     const p = new FakePage();
     p.startUrl = 'https://gne.eduptl.kr/main.html';

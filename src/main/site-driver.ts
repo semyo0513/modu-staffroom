@@ -21,8 +21,16 @@ export interface SiteWindowOptions {
   confirmTakeover: (message: string) => Promise<boolean>;
 }
 
-/** 화면에서 요소를 찾는 스크립트. 질의(JSON)만 받고, 암호는 다루지 않는다. 찾으면 화면 가운데로 옮기고 좌표를 돌려준다. */
-const FIND_SCRIPT = `(q) => {
+/** 인증서 창(KCase) 요소 — 실제 화면에서 확인 (gne.eduptl.kr, 2026-12) */
+const CERT_PASSWORD = 'input[name="certPassword"]';
+const CERT_OK = 'button.kc-btn-blue[tabindex="10"]';
+
+/**
+ * 화면에서 요소를 찾는 스크립트. 질의(JSON)만 받고, 암호는 다루지 않는다. 찾으면 화면 가운데로 옮기고 좌표를 돌려준다.
+ * free=true 이면 그 좌표에 실제로 그 요소가 있어야(로딩 가림막·안내창에 가려지지 않아야) 돌려준다.
+ * 업무포털은 화면이 뜬 뒤 몇 초 동안 "불러오는 중" 가림막이 버튼을 덮고 있어, 그때 누르면 클릭이 가림막에 먹힌다.
+ */
+const FIND_SCRIPT = `(q, free) => {
   const vis = (e) => {
     const r = e.getBoundingClientRect();
     const s = getComputedStyle(e);
@@ -36,17 +44,24 @@ const FIND_SCRIPT = `(q) => {
     const exact = all.filter((e) => q.names.includes(label(e)));
     list = exact.length ? exact : all.filter((e) => { const t = label(e); return t.length <= 40 && q.names.some((n) => t.includes(n)); });
   } else if (q.kind === 'password') {
-    list = [...document.querySelectorAll('[aria-label="인증서 암호 입력필드"],input[title*="인증서 암호"],input[type=password]')].filter(vis);
+    list = [...document.querySelectorAll('${CERT_PASSWORD},[aria-label="인증서 암호 입력필드"],input[title*="인증서 암호"],input[type=password]')].filter(vis);
+  } else if (q.kind === 'confirm') {
+    list = [...document.querySelectorAll('${CERT_OK}')].filter(vis);
   } else if (q.kind === 'cell') {
     list = [...document.querySelectorAll('[role=gridcell],div[title],td')].filter((e) => vis(e) && label(e).includes(q.text)).sort((a, b) => label(a).length - label(b).length);
   } else {
     list = [...document.querySelectorAll('a,button,span,li,div,p,h1,h2,h3,td')].filter((e) => vis(e) && own(e).includes(q.text));
   }
-  const el = list[0];
-  if (!el) return null;
-  el.scrollIntoView({ block: 'center', inline: 'center' });
-  const r = el.getBoundingClientRect();
-  return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+  for (const el of list.slice(0, 10)) {
+    el.scrollIntoView({ block: 'center', inline: 'center' });
+    const r = el.getBoundingClientRect();
+    const x = Math.round(r.left + r.width / 2);
+    const y = Math.round(r.top + r.height / 2);
+    if (!free) return { x, y };
+    const hit = document.elementFromPoint(x, y);
+    if (hit && (hit === el || el.contains(hit))) return { x, y };
+  }
+  return null;
 }`;
 
 const TAKEOVER = /접속 중입니다/;
@@ -204,10 +219,10 @@ export class SiteWindow implements PageDriver {
     throw new UserError(`${host}에 접속하지 못했어요 (${last.match(/ERR_[A-Z_]+/)?.[0] ?? '연결 실패'}). 학교 밖이면 교육청 VPN 연결을 확인해 주세요.`);
   }
 
-  private async locate(q: Query): Promise<{ x: number; y: number } | null> {
+  private async locate(q: Query, free = false): Promise<{ x: number; y: number } | null> {
     if (this.active.isDestroyed()) return null;
     try {
-      const r: unknown = await this.active.webContents.executeJavaScript(`(${FIND_SCRIPT})(${JSON.stringify(q)})`, false);
+      const r: unknown = await this.active.webContents.executeJavaScript(`(${FIND_SCRIPT})(${JSON.stringify(q)}, ${free})`, false);
       if (r && typeof r === 'object' && typeof (r as { x: unknown }).x === 'number' && typeof (r as { y: unknown }).y === 'number') return r as { x: number; y: number };
     } catch {
       /* 화면이 넘어가는 중 */
@@ -215,12 +230,13 @@ export class SiteWindow implements PageDriver {
     return null;
   }
 
+  /** 누를 수 있는 것(버튼·칸·입력칸)은 가려지지 않았을 때만 "보인다"고 한다 — 그래야 가림막이 걷힐 때까지 기다린다 */
   async isVisible(q: Query): Promise<boolean> {
-    return (await this.locate(q)) !== null;
+    return (await this.locate(q, q.kind !== 'text')) !== null;
   }
 
   async click(q: Query): Promise<boolean> {
-    const p = await this.locate(q);
+    const p = await this.locate(q, true);
     if (!p) return false;
     const wc = this.active.webContents;
     wc.focus();
@@ -235,11 +251,55 @@ export class SiteWindow implements PageDriver {
     return this.click(q);
   }
 
+  /**
+   * 한 글자씩 실제 키 입력(keyDown·char·keyUp)으로 넣는다. 인증서 창의 키보드 보안 처리는 한 번에 붙여 넣은 글자를
+   * 받지 않을 수 있어, 사람이 치는 것과 같은 방식을 쓴다 (gne-work-desk 의 press_sequentially 와 같은 원리).
+   */
   async typeSecret(secret: string): Promise<void> {
-    await this.active.webContents.insertText(secret);
+    const wc = this.active.webContents;
+    for (const ch of secret) {
+      if (this.active.isDestroyed()) return;
+      const keyCode = ch === ' ' ? 'Space' : ch;
+      try {
+        wc.sendInputEvent({ type: 'keyDown', keyCode });
+      } catch {
+        /* 키 이름으로 못 바꾸는 글자 — char 이벤트만으로 넣는다 */
+      }
+      wc.sendInputEvent({ type: 'char', keyCode: ch });
+      try {
+        wc.sendInputEvent({ type: 'keyUp', keyCode });
+      } catch {
+        /* 위와 같음 */
+      }
+      await sleep(60);
+    }
   }
 
+  /** 지금 초점이 있는 암호칸의 글자 "수"만 읽는다 (내용은 읽지 않는다) */
+  async typedLength(): Promise<number | null> {
+    if (this.active.isDestroyed()) return null;
+    try {
+      const n: unknown = await this.active.webContents.executeJavaScript(
+        `(() => { const e = document.activeElement; return e && e.matches && e.matches('input') ? e.value.length : null; })()`,
+        false,
+      );
+      return typeof n === 'number' ? n : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** 초점이 있는 입력칸을 비운다 (제출하지 않고 멈출 때) */
+  async clearField(): Promise<void> {
+    if (this.active.isDestroyed()) return;
+    await this.active.webContents
+      .executeJavaScript(`(() => { const e = document.activeElement; if (e && e.matches && e.matches('input')) { e.value = ''; e.dispatchEvent(new Event('input', { bubbles: true })); } })()`, false)
+      .catch(() => undefined);
+  }
+
+  /** 인증서 창의 [확인]을 누른다. 버튼이 안 보이면 Enter 로 대신한다. */
   async pressEnter(): Promise<void> {
+    if (await this.click({ kind: 'confirm' })) return;
     const wc = this.active.webContents;
     wc.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' });
     wc.sendInputEvent({ type: 'char', keyCode: 'Enter' });

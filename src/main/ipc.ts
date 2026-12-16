@@ -9,6 +9,8 @@
 import { z } from 'zod';
 import { API_METHODS, SECRET_NAMES, type ApiMethod } from '../core/api';
 import { YMD } from '../core/neis';
+import { SkillInputSchema } from '../core/skills';
+import { TriggerInputSchema } from '../core/triggers';
 import { LoginConfigSchema } from '../core/site-login';
 import { AgentPatchSchema, NewAgentInputSchema, SchoolCardSchema, SettingsPatchSchema, SubmitTaskInputSchema } from '../core/types';
 
@@ -23,6 +25,26 @@ export const ARG_SCHEMAS: Record<ApiMethod, z.ZodTuple<[z.ZodTypeAny, ...z.ZodTy
   decideApproval: z.tuple([Id, z.enum(['approved', 'rejected']), z.string().max(500).optional()]),
   retryTask: z.tuple([Id]),
   cancelTask: z.tuple([Id]),
+  steerTask: z.tuple([Id, z.string().max(1000)]),
+  holdTask: z.tuple([Id, z.boolean()]),
+  getTaskTrace: z.tuple([Id]),
+  listSkills: z.tuple([]),
+  setSkillEnabled: z.tuple([Id, z.boolean()]),
+  saveSkill: z.tuple([SkillInputSchema]),
+  deleteSkill: z.tuple([Id]),
+  listTriggers: z.tuple([]),
+  saveTrigger: z.tuple([TriggerInputSchema]),
+  deleteTrigger: z.tuple([z.string().regex(/^[a-z0-9-]{2,32}$/)]),
+  runTrigger: z.tuple([z.string().regex(/^[a-z0-9-]{2,32}$/)]),
+  searchMemory: z.tuple([z.string().max(100)]),
+  exportOutput: z.tuple([z.string().min(1).max(300), z.enum(['docx', 'hwp'])]),
+  showExport: z.tuple([z.string().min(1).max(600)]),
+  getHwpStatus: z.tuple([]),
+  runChecks: z.tuple([]),
+  checkUpdate: z.tuple([]),
+  openGuide: z.tuple([z.enum(['claude-install', 'release'])]),
+  testTelegram: z.tuple([]),
+  setupHwpModule: z.tuple([]),
   chat: z.tuple([Id, z.string().max(4000)]),
   updateAgent: z.tuple([Id, AgentPatchSchema]),
   createAgent: z.tuple([NewAgentInputSchema]),
@@ -44,6 +66,11 @@ export const ARG_SCHEMAS: Record<ApiMethod, z.ZodTuple<[z.ZodTypeAny, ...z.ZodTy
   pickWorkspace: z.tuple([]),
   setSecret: z.tuple([Secret, z.string().max(400)]),
   hasSecret: z.tuple([Secret]),
+  getClaudeAccount: z.tuple([]),
+  startClaudeLogin: z.tuple([]),
+  sendClaudeLoginCode: z.tuple([z.string().trim().regex(/^[A-Za-z0-9#._~-]{8,400}$/, '로그인 코드 형식이 올바르지 않아요. 브라우저에 나온 코드를 그대로 붙여 넣어 주세요.')]),
+  cancelClaudeLogin: z.tuple([]),
+  openClaudeLoginPage: z.tuple([]),
 };
 
 export type Envelope = { ok: true; value: unknown } | { ok: false; error: string };

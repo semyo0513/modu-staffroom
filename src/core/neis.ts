@@ -258,7 +258,8 @@ export class NeisClient implements NeisSource {
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), this.timeoutMs);
     try {
-      const res = await this.fetchFn(`${NEIS_HUB}${service}?${q.toString()}`, { signal: ac.signal, headers: { Accept: 'application/json' } });
+      // Accept: application/json 을 보내면 개방포털이 HTTP 500을 돌려준다(2026-12 확인) — 형식은 Type=json으로만 정한다.
+      const res = await this.fetchFn(`${NEIS_HUB}${service}?${q.toString()}`, { signal: ac.signal, headers: { Accept: '*/*' } });
       if (!res.ok) throw new UserError(`NEIS 서버가 오류를 돌려줬어요 (HTTP ${res.status}).`);
       return { ...parseResponse(service, await res.json()), keyed: !!key };
     } catch (e) {
@@ -437,7 +438,7 @@ function ymdToDate(ymd: string): Date {
   return new Date(+ymd.slice(0, 4), +ymd.slice(4, 6) - 1, +ymd.slice(6, 8));
 }
 const pad = (n: number) => String(n).padStart(2, '0');
-const dateToYmd = (d: Date) => `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}`;
+export const dateToYmd = (d: Date) => `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}`;
 
 function weekdays(from: string, to: string): string[] {
   const out: string[] = [];
@@ -496,6 +497,15 @@ export class DemoNeis implements NeisSource {
 /* ───────── 날짜 도우미 (화면·테스트 공용) ───────── */
 
 /** 기준일이 속한 주의 월요일~금요일 (YYYYMMDD) */
+/**
+ * 조회 요청에 넘길 날짜 범위만 뽑는다.
+ * 데스크톱 앱의 IPC 검사는 정해진 항목(from·to) 밖의 값이 섞이면 요청을 거부하므로,
+ * weekRange()의 days, monthRange()의 label 같은 화면용 값은 빼고 보낸다.
+ */
+export function dateRangeArg(r: { from: string; to: string }): { from: string; to: string } {
+  return { from: r.from, to: r.to };
+}
+
 export function weekRange(base: Date): { from: string; to: string; days: string[] } {
   const d = new Date(base.getFullYear(), base.getMonth(), base.getDate());
   const shift = (d.getDay() + 6) % 7; // 월요일=0

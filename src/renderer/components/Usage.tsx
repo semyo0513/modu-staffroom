@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { UsageSummary } from '@core/types';
+import type { SubscriptionLimits, UsageSummary } from '@core/types';
 import { errMsg } from '@core/util';
 import { agentName, actions, api, toast, useStore } from '../store';
 import { Modal } from './common';
@@ -26,9 +26,52 @@ export function Gauge({ usage, size = 'md' }: { usage: UsageSummary; size?: 'sm'
   );
 }
 
+const subLevel = (u: number) => (u >= 0.9 ? 'over' : u >= 0.7 ? 'warn' : 'ok');
+const pctText = (u: number) => `${Math.round(u * 100)}%`;
+
+function resetText(ms: number, now: number): string {
+  if (!ms) return '';
+  const diff = ms - now;
+  if (diff <= 0) return '초기화됨';
+  const h = Math.floor(diff / 3_600_000);
+  const m = Math.round((diff % 3_600_000) / 60_000);
+  if (h >= 24) return `${new Date(ms).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric', weekday: 'short' })} ${new Date(ms).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })} 초기화`;
+  return h > 0 ? `${h}시간 ${m}분 뒤 초기화` : `${m}분 뒤 초기화`;
+}
+
+/** Claude 구독의 실제 사용률 (Claude Code가 실행할 때마다 알려 주는 값) */
+export function SubscriptionLimitsView({ limits }: { limits: SubscriptionLimits }) {
+  const now = Date.now();
+  const rows: [string, SubscriptionLimits['fiveHour']][] = [
+    ['5시간 한도', limits.fiveHour],
+    ['주간 한도', limits.sevenDay],
+  ];
+  const ago = Math.max(0, Math.round((now - limits.at) / 60_000));
+  return (
+    <div className="sub-limits">
+      {rows.map(([label, w]) =>
+        w ? (
+          <div key={label} className="sub-row">
+            <span>{label}</span>
+            <span className="sub-track" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(w.utilization * 100)} aria-label={`${label} ${pctText(w.utilization)} 사용`}>
+              <span className={`sub-fill lv-${subLevel(w.utilization)}`} style={{ width: `${Math.min(100, Math.max(2, w.utilization * 100))}%` }} />
+            </span>
+            <span>
+              <strong>{pctText(w.utilization)}</strong> <span className="muted small">{resetText(w.resetsAt, now)}</span>
+            </span>
+          </div>
+        ) : null,
+      )}
+      {limits.status === 'rejected' && <p className="callout warn">구독 한도에 닿았어요. 초기화될 때까지 Claude Code 작업이 거절될 수 있어요.</p>}
+      <p className="small muted">Claude Code가 마지막으로 알려 준 실제 사용률이에요 ({ago < 1 ? '방금' : `${ago}분 전`} 기준). claude.ai 채팅과 함께 쓰는 한도예요.</p>
+    </div>
+  );
+}
+
 /** 머리글 오른쪽의 작은 게이지 버튼 */
 export function UsageGauge() {
   const usage = useStore((s) => s.snap?.usage);
+  const five = useStore((s) => s.snap?.limits?.fiveHour ?? null);
   if (!usage) return null;
   const pct = usage.budget > 0 ? Math.round(usage.ratio * 100) : null;
   return (
@@ -37,6 +80,11 @@ export function UsageGauge() {
       <Gauge usage={usage} size="sm" />
       <span className="usage-num">{pct !== null ? `${pct}%` : fmtTokens(usage.total)}</span>
       {usage.level === 'over' && <span aria-hidden="true">⚠</span>}
+      {five && (
+        <span className={`usage-sub lv-${subLevel(five.utilization)}`} title="Claude 구독 5시간 한도 사용률">
+          구독 {pctText(five.utilization)}
+        </span>
+      )}
     </button>
   );
 }
@@ -87,7 +135,10 @@ export function UsageModal() {
       {u.level === 'over' && <p className="callout warn">오늘 한도를 모두 썼어요. 새 작업은 한도를 올리기 전까지 시작하지 않아요. 진행 중이던 작업은 마무리해요.</p>}
       {u.estimated && <p className="callout">데모(모의 엔진)의 값은 글자 수로 어림한 <strong>추정치</strong>예요. 실제 AI를 연결하면 엔진이 알려 주는 값을 써요.</p>}
 
-      <h3 className="small-h">하루 한도</h3>
+      <h3 className="small-h">Claude 구독 사용률</h3>
+      {snap.limits ? <SubscriptionLimitsView limits={snap.limits} /> : <p className="small muted">Claude Code로 작업을 한 번 실행하면 구독의 실제 사용률(5시간·주간)이 여기에 보여요.</p>}
+
+      <h3 className="small-h">하루 한도 (이 앱)</h3>
       <div className="row" role="group" aria-label="하루 한도 선택">
         {PRESETS.map((p) => (
           <button key={p.label} className={`chip${u.budget === p.value ? ' on' : ''}`} onClick={() => void setBudget(p.value)}>
@@ -99,7 +150,7 @@ export function UsageModal() {
           적용
         </button>
       </div>
-      <p className="small muted">이 앱이 직접 센 값이에요. 요금제의 실제 사용 한도와는 다를 수 있어요. 70%가 넘으면 주황색, 한도에 닿으면 빨간색으로 알려 줘요.</p>
+      <p className="small muted">이 앱이 직접 센 값이에요(입력에는 캐시에 새로 쓴 토큰 포함, 캐시 읽기는 제외). 구독의 실제 한도는 위 사용률을 보세요. 70%가 넘으면 주황색, 한도에 닿으면 빨간색으로 알려 줘요.</p>
 
       <h3 className="small-h">에이전트별</h3>
       {byAgent.length === 0 ? (

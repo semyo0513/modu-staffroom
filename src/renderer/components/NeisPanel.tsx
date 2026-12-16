@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ALLERGENS, addDaysYmd, formatYmd, weekRange, weekdayOf, type NeisEvent, type NeisMeal, type NeisPage, type NeisTimetableDay } from '@core/neis';
+import { ALLERGENS, addDaysYmd, dateRangeArg, formatYmd, weekRange, weekdayOf, type NeisEvent, type NeisMeal, type NeisPage, type NeisTimetableDay } from '@core/neis';
 import { errMsg } from '@core/util';
+import { eventsToIcs } from '@core/ics';
 import { actions, api, toast, useStore, type SchoolSub } from '../store';
 import { Badge } from './common';
 
@@ -198,7 +199,8 @@ export function NeisPanel() {
     setLoading(true);
     setErr('');
     const a = api();
-    const call = sub === 'meal' ? a.neisMeals(range) : sub === 'timetable' ? a.neisTimetable(range) : a.neisSchedule(range);
+    const arg = dateRangeArg(range);
+    const call = sub === 'meal' ? a.neisMeals(arg) : sub === 'timetable' ? a.neisTimetable(arg) : a.neisSchedule(arg);
     void Promise.resolve(call)
       .then((page) => id === req.current && setData({ sub, page } as Loaded))
       .catch((e) => id === req.current && (setData(null), setErr(errMsg(e))))
@@ -277,6 +279,27 @@ export function NeisPanel() {
             {page && sub === 'meal' && <MealView items={page.items as NeisMeal[]} showAllergen={showAllergen} />}
             {page && sub === 'timetable' && <TimetableView items={page.items as NeisTimetableDay[]} label={`${card?.grade}학년 ${card?.classNo}반`} />}
             {page && sub === 'schedule' && <ScheduleView items={page.items as NeisEvent[]} />}
+            {page && sub === 'schedule' && page.items.length > 0 && (
+              <button
+                className="btn ghost small"
+                title="구글·네이버·아웃룩 캘린더의 '가져오기'로 넣을 수 있어요. 같은 일정은 다시 가져와도 겹치지 않아요."
+                onClick={() => {
+                  const school = card?.schoolName || "학교";
+                  const ics = eventsToIcs(
+                    (page.items as NeisEvent[]).map((e) => ({ ymd: e.ymd, title: e.name, description: [e.dayType, e.content].filter(Boolean).join(' · ') })),
+                    `${school} 학사일정`,
+                  );
+                  const url = URL.createObjectURL(new Blob([ics], { type: 'text/calendar;charset=utf-8' }));
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `${school} 학사일정 ${month.label}.ics`;
+                  a.click();
+                  setTimeout(() => URL.revokeObjectURL(url), 1000);
+                }}
+              >
+                캘린더 파일(.ics)로 받기
+              </button>
+            )}
           </div>
           <p className="small muted">출처: 교육정보 개방포털(NEIS Open API). 급식·시간표·학사일정은 학교가 등록한 내용이고, 변경될 수 있어요.</p>
         </>

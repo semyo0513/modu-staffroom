@@ -3,6 +3,11 @@ import type { EngineId, SettingsPatch } from '@core/types';
 import { errMsg } from '@core/util';
 import { api, actions, toast, useStore } from '../store';
 import { Badge, ENGINE_NAME } from './common';
+import { ClaudeAccountCard } from './ClaudeAccountCard';
+import { SkillsPanel } from './SkillsPanel';
+import { HwpCard } from './HwpCard';
+import { ChecksCard } from './ChecksCard';
+import { TelegramCard, TriggersPanel } from './TriggersPanel';
 
 export function SettingsView() {
   const snap = useStore((s) => s.snap);
@@ -43,6 +48,7 @@ export function SettingsView() {
 
   return (
     <div className="settings">
+      {!web && <ChecksCard />}
       <section className="panel">
         <h2>실행 방식</h2>
         <label className="switch-row">
@@ -79,7 +85,28 @@ export function SettingsView() {
             ))}
           </select>
         </label>
+        <label className="switch-row">
+          <input type="checkbox" checked={settings.aiReview} onChange={(e) => void patch({ aiReview: e.target.checked })} />
+          <span>
+            <strong>AI 검수</strong>
+            <small>규칙 점검을 통과한 초안을 검수 에이전트가 AI로 한 번 더 읽어요(빠진 내용·근거 없는 단정·계산 오류). 실제 엔진에서만 동작하고 토큰을 더 써요.</small>
+          </span>
+        </label>
+        {!web && (
+          <label className="switch-row">
+            <input type="checkbox" checked={settings.keepInTray} onChange={(e) => void patch({ keepInTray: e.target.checked })} />
+            <span>
+              <strong>창을 닫아도 알림 영역에서 계속 실행</strong>
+              <small>예약 작업(아침 브리핑 등)이 정해진 시각에 돌아가요. 완전히 끄려면 알림 영역 아이콘에서 [끝내기]를 누르세요.</small>
+            </span>
+          </label>
+        )}
       </section>
+
+      <SkillsPanel />
+      <TriggersPanel />
+      {!web && <TelegramCard />}
+      {!web && <HwpCard />}
 
       <section className="panel">
         <h2>엔진 연결 상태</h2>
@@ -111,6 +138,8 @@ export function SettingsView() {
           다시 확인
         </button>
       </section>
+
+      {!web && <ClaudeAccountCard />}
 
       {!web && (
         <section className="panel">

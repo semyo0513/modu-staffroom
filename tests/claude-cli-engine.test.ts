@@ -26,9 +26,11 @@ beforeAll(() => {
   }
   logFile = join(dir, 'calls.jsonl');
   process.env.FAKE_LOG = logFile;
+  process.env.FAKE_AUTH = join(dir, 'auth.flag');
 });
 afterAll(() => {
   delete process.env.FAKE_LOG;
+  delete process.env.FAKE_AUTH;
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -127,5 +129,40 @@ describe('ClaudeCliEngine (가짜 CLI)', () => {
 
   it('engine 정보: 외부 전송 엔진으로 표시된다', () => {
     expect(engine().isExternal()).toBe(true);
+  });
+});
+
+describe('Claude 계정 로그인 (가짜 CLI)', () => {
+  it('로그인 전 상태 → 로그인 시작(주소 노출) → 코드 붙여넣기 → 연결됨. 이메일·조직은 돌려주지 않는다', async () => {
+    const e = engine();
+    const before = await e.account();
+    expect(before).toMatchObject({ installed: true, loggedIn: false, login: { pending: false } });
+
+    const started = await e.startLogin();
+    expect(started.login.pending).toBe(true);
+    expect(started.login.url).toMatch(/^https:\/\/claude\.com\/cai\/oauth\/authorize/);
+    expect(e.pendingLoginUrl()).toBe(started.login.url);
+
+    await e.sendLoginCode('GOOD-CODE-123');
+    let after = await e.account();
+    for (let i = 0; i < 20 && after.login.pending; i++) {
+      await new Promise((r) => setTimeout(r, 200));
+      after = await e.account();
+    }
+    expect(after).toMatchObject({ installed: true, loggedIn: true, method: 'claude.ai', plan: 'pro', login: { pending: false, error: null } });
+    expect(JSON.stringify(after)).not.toMatch(/secret@example|비밀 조직/);
+  }, 20_000);
+
+  it('로그인을 취소하면 진행 중 상태가 풀린다', async () => {
+    const e = engine();
+    await e.startLogin();
+    const r = await e.cancelLogin();
+    expect(r.login.pending).toBe(false);
+    await expect(e.sendLoginCode('GOOD-CODE-123')).rejects.toThrow('진행 중인 로그인');
+  }, 20_000);
+
+  it('Claude Code가 없으면 installed=false', async () => {
+    const r = await new ClaudeCliEngine({ getBin: () => join(dir, 'nope', isWin ? 'claude.cmd' : 'claude'), platform: hostPlatform }).account();
+    expect(r).toMatchObject({ installed: false, loggedIn: false });
   });
 });

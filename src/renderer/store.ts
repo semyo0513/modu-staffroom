@@ -4,7 +4,7 @@
 import { useSyncExternalStore } from 'react';
 import type { StaffroomApi } from '@core/api';
 import type { DemoScenario } from '@core/scenarios';
-import type { LoginProgress, LoginTarget, Snapshot, StaffroomEvent } from '@core/types';
+import type { LoginProgress, LoginTarget, Snapshot, StaffroomEvent, TraceEntry } from '@core/types';
 import { Emitter, errMsg } from '@core/util';
 
 export type View = 'office' | 'board' | 'school' | 'log' | 'settings';
@@ -37,6 +37,8 @@ export interface UiState {
   login: Partial<Record<LoginTarget, LoginProgress>>;
   /** 레시피·명령창에서 작성창으로 넘기는 초안. nonce가 바뀔 때마다 작성창이 받아 간다 */
   draft: { text: string; agentId: string | null; nonce: number };
+  /** 업무별 진행 기록 (작업 화면). 업무 창을 열 때 전체를 받아 오고, 이후 이벤트로 이어 붙인다 */
+  traces: Record<string, TraceEntry[]>;
 }
 
 const THEME_KEY = 'modu-staffroom-theme';
@@ -69,7 +71,22 @@ let state: UiState = {
   schoolSub: 'meal',
   login: {},
   draft: { text: '', agentId: null, nonce: 0 },
+  traces: {},
 };
+
+const TRACE_KEEP = 400;
+const TRACE_TEXT_KEEP = 30_000;
+
+/** 진행 기록 이벤트를 이어 붙인다 (글은 같은 에이전트의 바로 앞 글에 합친다) */
+export function appendTrace(list: TraceEntry[], e: TraceEntry): TraceEntry[] {
+  const last = list[list.length - 1];
+  if (e.kind === 'text' && last && last.kind === 'text' && last.agentId === e.agentId) {
+    if (last.text.length >= TRACE_TEXT_KEEP) return list;
+    return [...list.slice(0, -1), { ...last, text: last.text + e.text.slice(0, TRACE_TEXT_KEEP - last.text.length) }];
+  }
+  const next = [...list, e];
+  return next.length > TRACE_KEEP ? next.slice(-TRACE_KEEP) : next;
+}
 const listeners = new Set<() => void>();
 let toastSeq = 1;
 let apiRef: StaffroomApi | null = null;
@@ -118,6 +135,10 @@ function reduce(snap: Snapshot, e: StaffroomEvent): Snapshot {
       return { ...snap, log: upsert(snap.log, e.entry, 500) };
     case 'settings':
       return { ...snap, settings: e.settings };
+    case 'limits':
+      return { ...snap, limits: e.limits };
+    case 'briefing':
+      return { ...snap, briefing: e.briefing };
     default:
       return snap;
   }
@@ -134,11 +155,18 @@ export async function init(a: StaffroomApi): Promise<void> {
   try {
     a.onEvent((e) => {
       if (e.type === 'login') set({ login: { ...state.login, [e.progress.target]: e.progress } });
+      if (e.type === 'notify') toast(e.level === 'warn' ? 'warn' : 'ok', `${e.title} · ${e.body.split('\n')[0]}`);
+      if (e.type === 'trace') set({ traces: { ...state.traces, [e.taskId]: appendTrace(state.traces[e.taskId] ?? [], e.entry) } });
       if (state.snap) set({ snap: reduce(state.snap, e) });
       sceneBus.emit(e);
     });
     const [snap, scenarios] = await Promise.all([a.getSnapshot(), a.scenarios()]);
     set({ snap, scenarios, ready: true });
+    // 새 버전이 나왔으면 한 번 알려 준다 (자동 설치는 하지 않는다)
+    void a
+      .checkUpdate?.()
+      .then((u) => u.newer && toast('warn', `새 버전 ${u.latest}이 나왔어요. 설정 → 준비 상태 점검에서 내려받을 수 있어요.`))
+      .catch(() => undefined);
   } catch (e) {
     set({ error: errMsg(e), ready: true });
   }
@@ -157,6 +185,8 @@ export const actions = {
     set({ theme });
   },
   replaceSnapshot: (snap: Snapshot) => set({ snap }),
+  /** 업무 창을 열 때 저장된 진행 기록 전체로 바꾼다 */
+  setTrace: (taskId: string, list: TraceEntry[]) => set({ traces: { ...state.traces, [taskId]: list } }),
   openSchool: (schoolSub: SchoolSub) => set({ view: 'school', schoolSub, overlay: null, overlayArg: null }),
   setOverlay: (overlay: Overlay, arg: string | null = null) => set({ overlay, overlayArg: arg }),
   /** 작성창에 요청문(과 담당 에이전트)을 채워 넣고 사무실 화면으로 보낸다 */

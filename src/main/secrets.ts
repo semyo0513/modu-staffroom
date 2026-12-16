@@ -39,7 +39,7 @@ export class SafeStorageCipher implements Cipher {
   }
 }
 
-export type SecretName = 'gemini' | 'neisKey' | 'certPassword';
+export type SecretName = 'gemini' | 'neisKey' | 'certPassword' | 'telegramToken';
 
 export class SecretStore {
   constructor(

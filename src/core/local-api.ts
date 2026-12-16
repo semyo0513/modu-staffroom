@@ -16,6 +16,8 @@ export interface LocalApiOptions {
   version: string;
   /** 모의 엔진의 단계별 지연(ms). 테스트에서는 0 */
   stepDelayMs?: number;
+  /** false이면 예약 작업 시계를 돌리지 않는다 (테스트) */
+  scheduler?: boolean;
 }
 
 export function createLocalApi(opts: LocalApiOptions): { api: StaffroomApi; orchestrator: Orchestrator } {
@@ -29,7 +31,10 @@ export function createLocalApi(opts: LocalApiOptions): { api: StaffroomApi; orch
     version: opts.version,
     initialSettings: { demoMode: true },
   });
-  const ready = orchestrator.init();
+  const ready = orchestrator.init().then(() => {
+    // 웹 데모: 탭이 열려 있는 동안만 예약 작업을 돌린다 (테스트에서는 시계를 직접 돌린다)
+    if (opts.scheduler !== false) orchestrator.startScheduler();
+  });
   const neis = createNeisApi(new DemoNeis(), () => orchestrator.getSchoolCard());
   const loginUnavailable = '자동 로그인은 Windows용 데스크톱 앱에서만 쓸 수 있어요.';
 
@@ -40,6 +45,18 @@ export function createLocalApi(opts: LocalApiOptions): { api: StaffroomApi; orch
     decideApproval: async (id, d, note) => (await ready, orchestrator.decideApproval(id, d, note)),
     retryTask: async (id) => (await ready, orchestrator.retryTask(id)),
     cancelTask: async (id) => (await ready, orchestrator.cancelTask(id)),
+    steerTask: async (id, text) => (await ready, orchestrator.steerTask(id, text)),
+    holdTask: async (id, hold) => (await ready, orchestrator.holdTask(id, hold)),
+    getTaskTrace: async (id) => (await ready, orchestrator.getTaskTrace(id)),
+    listSkills: async () => (await ready, orchestrator.listSkills()),
+    setSkillEnabled: async (id, on) => (await ready, orchestrator.setSkillEnabled(id, on)),
+    saveSkill: async (input) => (await ready, orchestrator.saveSkill(input)),
+    deleteSkill: async (id) => (await ready, orchestrator.deleteSkill(id)),
+    listTriggers: async () => (await ready, orchestrator.listTriggers()),
+    saveTrigger: async (input) => (await ready, orchestrator.saveTrigger(input)),
+    deleteTrigger: async (id) => (await ready, orchestrator.deleteTrigger(id)),
+    runTrigger: async (id) => (await ready, orchestrator.runTrigger(id)),
+    searchMemory: async (q) => (await ready, orchestrator.searchMemory(q)),
     chat: async (agentId, text) => (await ready, orchestrator.chat(agentId, text)),
     updateAgent: async (id, patch) => (await ready, orchestrator.updateAgent(id, patch)),
     createAgent: async (input) => (await ready, orchestrator.createAgent(input)),

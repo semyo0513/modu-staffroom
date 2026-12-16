@@ -47,3 +47,49 @@ describe('Claude stream-json parser', () => {
     expect(toolLabel('Write')).toMatch(/작성/);
   });
 });
+
+describe('Claude stream-json parser (실제 CLI 형태, 2026-12)', () => {
+  const run = (lines: unknown[]) => {
+    const st = createClaudeState();
+    const ev: EngineEvent[] = [];
+    for (const l of lines) ingestClaudeLine(JSON.stringify(l), st, (e) => ev.push(e), () => 42);
+    return { st, ev };
+  };
+  const usage = { input_tokens: 2, cache_creation_input_tokens: 7298, cache_read_input_tokens: 26884, output_tokens: 4 };
+
+  it('같은 메시지의 usage는 한 번만 세고, 캐시에 새로 쓴 토큰은 입력에, 캐시 읽기는 따로 센다', () => {
+    const msg = (content: unknown[]) => ({ type: 'assistant', message: { id: 'msg_1', content, usage } });
+    const { st, ev } = run([msg([{ type: 'text', text: '가' }]), msg([{ type: 'tool_use', name: 'Read', input: { file_path: 'a.md' } }])]);
+    expect(st.inputTokens).toBe(7300);
+    expect(st.outputTokens).toBe(4);
+    expect(st.cacheReadTokens).toBe(26884);
+    expect(ev.filter((e) => e.type === 'tokens')).toHaveLength(1);
+  });
+
+  it('부분 메시지를 받으면 글을 실시간으로 내보내고 assistant 줄의 글은 다시 내보내지 않는다', () => {
+    const delta = (t: string) => ({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: t } } });
+    const { st, ev } = run([delta('안녕'), delta('하세요'), { type: 'assistant', message: { id: 'm', content: [{ type: 'text', text: '안녕하세요' }] } }]);
+    expect(ev.filter((e) => e.type === 'text').map((e) => (e as { delta: string }).delta)).toEqual(['안녕', '하세요']);
+    expect(st.text).toBe('안녕하세요');
+  });
+
+  it('구독 사용률(5시간·주간)을 읽는다', () => {
+    const { st, ev } = run([
+      { type: 'rate_limit_event', rate_limit_info: { status: 'allowed', unifiedWindows: { five_hour: { utilization: 0.06, resetsAt: 1797393600 }, seven_day: { utilization: 0.01, resetsAt: 1797973200 } } } },
+    ]);
+    expect(st.limits).toEqual({ status: 'allowed', fiveHour: { utilization: 0.06, resetsAt: 1797393600000 }, sevenDay: { utilization: 0.01, resetsAt: 1797973200000 }, at: 42 });
+    expect(ev[0]!.type).toBe('limits');
+  });
+
+  it('결과 줄의 합계·비용을 쓴다', () => {
+    const { st } = run([{ type: 'result', subtype: 'success', result: 'ok', usage, total_cost_usd: 0.0638 }]);
+    expect(st.inputTokens).toBe(7300);
+    expect(st.cacheReadTokens).toBe(26884);
+    expect(st.costUsd).toBe(0.0638);
+  });
+
+  it('도구 설명은 경로·검색어를 쓴다', () => {
+    const { ev } = run([{ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Grep', input: { pattern: '학사일정' } }] } }]);
+    expect(ev).toContainEqual({ type: 'tool', name: 'Grep', detail: '학사일정' });
+  });
+});

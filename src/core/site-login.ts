@@ -99,6 +99,8 @@ export const hostOf = (raw: string): string => {
 export type Query =
   | { kind: 'button'; names: readonly string[] }
   | { kind: 'password' }
+  /** 인증서 창의 [확인] 버튼 */
+  | { kind: 'confirm' }
   | { kind: 'cell'; text: string }
   | { kind: 'text'; text: string };
 
@@ -110,6 +112,11 @@ export interface PageDriver {
   focus(q: Query): Promise<boolean>;
   /** 지금 초점이 있는 입력칸에 글자를 넣는다. 암호는 이 메서드로만 넘어간다. */
   typeSecret(secret: string): Promise<void>;
+  /** 초점이 있는 입력칸의 글자 수 (내용은 읽지 않는다). 알 수 없으면 null */
+  typedLength?(): Promise<number | null>;
+  /** 초점이 있는 입력칸을 비운다 */
+  clearField?(): Promise<void>;
+  /** 암호를 제출한다 (인증서 창의 [확인], 없으면 Enter) */
   pressEnter(): Promise<void>;
   /** 새 창이 지정 도메인으로 열리면 그 창으로 옮겨 간다 (이미 열려 있어도 된다) */
   followWindow(hostSuffix: string, timeoutMs: number): Promise<boolean>;
@@ -141,9 +148,13 @@ export interface Timeouts {
   menu: number;
   window: number;
   poll: number;
+  /** 로그인 버튼이 가려지지 않은 채로 이만큼 유지돼야 누른다 (가림막이 걷힌 직후에는 화면 준비가 덜 됐다) */
+  settle?: number;
+  /** 버튼을 눌렀는데 인증서 창이 이 시간 안에 안 뜨면 한 번 더 누른다 */
+  retryClick?: number;
 }
 
-export const DEFAULT_TIMEOUTS: Timeouts = { button: 30_000, password: 40_000, cell: 15_000, loggedIn: 60_000, menu: 20_000, window: 10_000, poll: 500 };
+export const DEFAULT_TIMEOUTS: Timeouts = { button: 30_000, password: 40_000, cell: 15_000, loggedIn: 60_000, menu: 20_000, window: 10_000, poll: 500, settle: 1500, retryClick: 8000 };
 
 const LOGIN_BUTTONS = ['교육행정 전자서명 인증서 로그인', '인증서 로그인'] as const;
 const NEIS_BUTTONS = ['인증서 로그인'] as const;
@@ -181,11 +192,33 @@ async function certLogin(drv: PageDriver, ctx: LoginContext, buttons: readonly s
   if (await done()) return { state: 'done', message: '이미 로그인되어 있어요.' };
 
   if (!isAllowedSiteUrl(drv.url())) return manual('예상하지 못한 주소라서 암호를 넣지 않았어요. 열린 창을 확인해 주세요.');
-  hooks.progress('인증서 로그인 창을 여는 중');
-  if (!(await drv.click(btn))) return manual('로그인 버튼을 누르지 못했어요. 열린 창에서 직접 눌러 주세요.');
 
+  // 업무포털은 화면이 뜬 뒤 "불러오는 중" 가림막이 버튼을 덮고, 가림막이 걷힌 직후에도 준비가 덜 돼 클릭이 무시된다.
+  // 버튼이 가려지지 않은 상태로 잠시 유지될 때까지 기다린 뒤 누른다.
+  hooks.progress('로그인 화면이 준비되기를 기다리는 중');
+  const settle = t.settle ?? 1500;
+  let since = drv.now();
+  const settled = await until(drv, t.button, t.poll, async () => {
+    if (!(await drv.isVisible(btn))) {
+      since = drv.now();
+      return false;
+    }
+    return drv.now() - since >= settle;
+  });
+  if (!settled) return manual('로그인 버튼이 안내창이나 불러오는 화면에 가려져 있어요. 열린 창에서 안내를 확인하고 직접 눌러 주세요.');
+
+  hooks.progress('인증서 로그인 창을 여는 중');
   const pw: Query = { kind: 'password' };
-  if (!(await until(drv, t.password, t.poll, () => drv.isVisible(pw)))) {
+  const pwEnd = drv.now() + t.password;
+  let opened = false;
+  for (let attempt = 0; attempt < 3 && !opened && drv.now() < pwEnd; attempt++) {
+    if (await drv.isVisible(btn)) {
+      if (attempt > 0) hooks.progress('인증서 창이 늦어 로그인 버튼을 한 번 더 눌러요');
+      if (!(await drv.click(btn)) && attempt === 0) return manual('로그인 버튼을 누르지 못했어요. 열린 창에서 직접 눌러 주세요.');
+    }
+    opened = await until(drv, Math.max(0, Math.min(t.retryClick ?? 8000, pwEnd - drv.now())), t.poll, () => drv.isVisible(pw));
+  }
+  if (!opened) {
     return manual('인증서 창이 뜨지 않았어요. 인증서 프로그램(KCaseAgent)이 설치·실행 중인지 확인해 주세요.');
   }
 
@@ -201,11 +234,19 @@ async function certLogin(drv: PageDriver, ctx: LoginContext, buttons: readonly s
   if (!secret) return manual('저장된 인증서 암호가 없어요. 열린 창에서 직접 입력하거나, 설정에서 암호를 저장해 주세요.');
   if (!(await drv.focus(pw))) return manual('암호 입력칸에 커서를 두지 못했어요. 열린 창에서 직접 입력해 주세요.');
   hooks.progress('암호를 입력하는 중');
+  const expected = secret.length;
   try {
     await drv.typeSecret(secret);
   } finally {
     secret = undefined;
   }
+  // 키보드 보안 처리 등으로 글자가 덜 들어갔으면 제출하지 않는다 — 틀린 암호로 인증서가 잠기는 것을 막는다
+  const typed = drv.typedLength ? await drv.typedLength() : null;
+  if (typed !== null && typed !== expected) {
+    await drv.clearField?.();
+    return manual('암호 글자가 제대로 들어가지 않아 제출하지 않았어요. 열린 창에서 직접 입력해 주세요.');
+  }
+  if (!isAllowedSiteUrl(drv.url())) return manual('예상하지 못한 주소라서 암호를 제출하지 않았어요. 열린 창을 확인해 주세요.');
   await drv.pressEnter();
 
   hooks.progress('로그인 확인 중');

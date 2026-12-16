@@ -69,3 +69,18 @@ describe('IPC 경계', () => {
     expect((await dispatch({ setSecret: set }, 'setSecret', ['gemini', 'abc'])).ok).toBe(true);
   });
 });
+
+describe('IPC 경계: 나이스 조회 날짜 범위', () => {
+  it('화면의 주·월 범위는 dateRangeArg로 from·to만 보내야 통과한다 (식단표 "요청 형식" 오류 회귀)', async () => {
+    const { weekRange, dateRangeArg } = await import('../src/core/neis');
+    const fn = vi.fn(async () => ({ items: [] }));
+    const h = { neisMeals: fn, neisTimetable: fn, neisSchedule: fn };
+    const week = weekRange(new Date(2026, 11, 16));
+    // 화면용 값(days)이 섞이면 거부된다 — 그래서 화면은 dateRangeArg를 거쳐 보낸다
+    expect(await dispatch(h, 'neisMeals', [week])).toEqual({ ok: false, error: '요청 형식이 올바르지 않습니다.' });
+    for (const m of ['neisMeals', 'neisTimetable', 'neisSchedule'] as const) {
+      expect((await dispatch(h, m, [dateRangeArg(week)])).ok).toBe(true);
+    }
+    expect(fn).toHaveBeenLastCalledWith({ from: '20261214', to: '20261218' });
+  });
+});

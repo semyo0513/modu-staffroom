@@ -7,14 +7,18 @@
  *   - 도구는 읽기 전용(Read, Glob, Grep)만 허용한다. 파일은 앱이 결과 텍스트를 받아 직접 저장한다(최소 권한).
  *     헤드리스에서는 허용 목록에 없는 도구가 승인 없이 거부된다.
  *
- * ⚠ 검증 상태: 옵션 이름은 공식 문서 기준이며 stream-json의 줄 단위 스키마는 실제 CLI로 확인하지 못했다.
- *   파서는 방어적으로 작성했고, 가짜 CLI로 입출력 처리·중단·오류 경로만 테스트했다. (docs/보안과_검증.md)
+ *   - `--include-partial-messages`(실시간 글자), `--setting-sources project --strict-mcp-config`(교사 개인 훅·MCP 제외)를 함께 쓴다.
+ *
+ * 검증 상태: stream-json 줄 형태와 위 옵션은 실제 CLI(v2.1.x)로 확인했다(2026-12). 세부 필드는 방어적으로 읽는다.
  */
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import type { ClaudeAccount } from '../core/api';
 import { isAbsolute } from 'node:path';
 import type { Engine, EngineRequest, EngineResult } from '../core/engines/types';
 import { createClaudeState, ingestClaudeLine, toolLabel } from '../core/engines/claude-parser';
+import { UserError } from '../core/util';
 
 const FIXED_PROMPT = '표준 입력으로 전달되는 업무 지시를 수행하고 결과 문서를 마크다운 본문으로만 답하세요.';
 const MODEL_RE = /^[a-zA-Z0-9._:-]{1,80}$/;
@@ -22,6 +26,9 @@ const SESSION_RE = /^[a-zA-Z0-9-]{8,64}$/;
 /** 셸(cmd.exe)을 거칠 때 위험한 문자 — 실행 파일 경로에 있으면 거부한다 */
 const SHELL_UNSAFE = /["%&|<>^`;$!\r\n]/;
 const MAX_STDOUT = 8 * 1024 * 1024;
+/** 로그인 주소로 열어도 되는 곳 — Anthropic 공식 도메인만 */
+const LOGIN_URL_RE = /^https:\/\/(claude\.com|claude\.ai|console\.anthropic\.com|platform\.claude\.com)\/[^\s]*$/;
+const LOGIN_TIMEOUT_MS = 10 * 60_000;
 const HARD_TIMEOUT_MS = 10 * 60_000;
 
 interface Launch {
@@ -99,8 +106,150 @@ export class ClaudeCliEngine implements Engine {
     return { ok: false, reason: 'Claude Code가 설치되어 있지 않거나 경로를 찾을 수 없습니다. 설정에서 실행 파일 이름을 확인하세요.' };
   }
 
+  /* ───────── Claude 계정 로그인 (claude auth) ───────── */
+
+  private loginProc: ChildProcess | null = null;
+  private loginUrl: string | null = null;
+  private loginError: string | null = null;
+
+  /** 짧은 명령(auth status 등)을 돌려 표준 출력을 받는다. 실행 파일이 없으면 enoent. */
+  private async runShort(args: string[], timeoutMs: number): Promise<{ enoent: boolean; code: number | null; stdout: string }> {
+    for (const l of this.candidates()) {
+      if (l.shell && isAbsolute(l.cmd) && !existsSync(l.cmd)) continue;
+      const r = await new Promise<{ enoent: boolean; code: number | null; stdout: string }>((resolve) => {
+        let child: ChildProcess;
+        try {
+          child = this.spawnOne(l, args, homedir());
+        } catch {
+          return resolve({ enoent: true, code: null, stdout: '' });
+        }
+        let out = '';
+        const timer = setTimeout(() => this.killTree(child), timeoutMs);
+        child.stdout?.setEncoding('utf-8');
+        child.stdout?.on('data', (c: string) => {
+          if (out.length < 64 * 1024) out += c;
+        });
+        child.stdin?.end();
+        child.on('error', (e: NodeJS.ErrnoException) => {
+          clearTimeout(timer);
+          resolve({ enoent: e.code === 'ENOENT', code: null, stdout: '' });
+        });
+        child.on('close', (code) => {
+          clearTimeout(timer);
+          resolve({ enoent: l.shell && code === 9009, code, stdout: out });
+        });
+      });
+      if (!r.enoent) return r;
+    }
+    return { enoent: true, code: null, stdout: '' };
+  }
+
+  private loginState(): ClaudeAccount['login'] {
+    return { pending: !!this.loginProc, url: this.loginUrl, error: this.loginError };
+  }
+
+  /** 계정 연결 상태. 이메일·조직 이름은 읽어도 돌려주지 않는다. */
+  async account(): Promise<ClaudeAccount> {
+    const r = await this.runShort(['auth', 'status', '--json'], 15_000);
+    if (r.enoent) return { installed: false, loggedIn: false, method: '', plan: '', login: this.loginState() };
+    let loggedIn = false;
+    let method = '';
+    let plan = '';
+    try {
+      const j = JSON.parse(r.stdout.slice(r.stdout.indexOf('{'))) as { loggedIn?: unknown; authMethod?: unknown; subscriptionType?: unknown };
+      loggedIn = j.loggedIn === true;
+      method = typeof j.authMethod === 'string' ? j.authMethod.slice(0, 30) : '';
+      plan = typeof j.subscriptionType === 'string' ? j.subscriptionType.slice(0, 30) : '';
+    } catch {
+      /* 오래된 Claude Code — 상태를 읽지 못함 */
+    }
+    return { installed: true, loggedIn, method, plan, login: this.loginState() };
+  }
+
+  /**
+   * 브라우저에서 claude.ai 로그인을 시작한다 (`claude auth login --claudeai`, 구독 계정).
+   * Claude Code가 기본 브라우저를 열고, 로그인이 끝나면 스스로 종료한다. 이 앱은 암호·토큰을 보지 않는다.
+   */
+  async startLogin(): Promise<ClaudeAccount> {
+    if (this.loginProc) return this.account();
+    this.loginUrl = null;
+    this.loginError = null;
+    let child: ChildProcess | null = null;
+    for (const l of this.candidates()) {
+      if (l.shell && isAbsolute(l.cmd) && !existsSync(l.cmd)) continue;
+      const c = this.spawnOne(l, ['auth', 'login', '--claudeai'], homedir());
+      const ok = await new Promise<boolean>((resolve) => {
+        c.once('error', () => resolve(false));
+        c.once('spawn', () => resolve(true));
+      });
+      if (ok) {
+        child = c;
+        break;
+      }
+    }
+    if (!child) throw new UserError('Claude Code를 찾지 못했어요. 먼저 Claude Code를 설치해 주세요.');
+    this.loginProc = child;
+    let out = '';
+    const onData = (c: Buffer | string) => {
+      if (out.length > 32 * 1024) return;
+      out += c.toString();
+      const m = /https:\/\/[^\s"'<>]+/.exec(out.slice(out.indexOf('visit')));
+      if (m && LOGIN_URL_RE.test(m[0])) this.loginUrl = m[0];
+    };
+    child.stdout?.on('data', onData);
+    child.stderr?.on('data', onData);
+    const proc = child;
+    const timer = setTimeout(() => this.killTree(proc), LOGIN_TIMEOUT_MS);
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      if (this.loginProc !== child) return;
+      this.loginProc = null;
+      this.loginUrl = null;
+      if (code !== 0) this.loginError = code === null ? '로그인 시간이 지나 멈췄어요. 다시 시도해 주세요.' : '로그인을 마치지 못했어요. 다시 시도해 주세요.';
+    });
+    await new Promise((r) => setTimeout(r, 1500)); // 주소가 출력될 틈
+    return this.account();
+  }
+
+  /** 브라우저가 앱으로 결과를 돌려주지 못할 때, 화면에 나온 코드를 Claude Code에 넘긴다 */
+  async sendLoginCode(code: string): Promise<ClaudeAccount> {
+    const p = this.loginProc;
+    if (!p?.stdin || p.stdin.destroyed) throw new UserError('진행 중인 로그인이 없어요. [Claude 계정으로 로그인]을 먼저 눌러 주세요.');
+    p.stdin.write(`${code.trim()}\n`);
+    await new Promise((r) => setTimeout(r, 2500));
+    return this.account();
+  }
+
+  async cancelLogin(): Promise<ClaudeAccount> {
+    const p = this.loginProc;
+    this.loginProc = null;
+    this.loginUrl = null;
+    if (p) this.killTree(p);
+    return this.account();
+  }
+
+  /** 지금 진행 중인 로그인의 주소 (허용된 주소일 때만) */
+  pendingLoginUrl(): string | null {
+    return this.loginProc && this.loginUrl && LOGIN_URL_RE.test(this.loginUrl) ? this.loginUrl : null;
+  }
+
   async run(req: EngineRequest): Promise<EngineResult> {
-    const args = ['-p', FIXED_PROMPT, '--output-format', 'stream-json', '--verbose', '--allowedTools', 'Read,Glob,Grep'];
+    const args = [
+      '-p',
+      FIXED_PROMPT,
+      '--output-format',
+      'stream-json',
+      '--verbose',
+      // 글자가 써지는 대로 화면에 보여 주기 위해 부분 메시지를 받는다
+      '--include-partial-messages',
+      // 교사 개인 설정(훅·플러그인·MCP)은 읽지 않는다: 학생 정보 업무에 개인 훅이 끼어들지 않게 하고,
+      // 불필요한 문맥이 줄어 한 번 실행 비용이 크게 준다(실측 약 1/7, 2026-12).
+      '--setting-sources',
+      'project',
+      '--strict-mcp-config',
+      '--allowedTools',
+      'Read,Glob,Grep',
+    ];
     if (req.model) {
       if (!MODEL_RE.test(req.model)) throw new Error('모델 이름이 올바르지 않습니다.');
       args.push('--model', req.model);
@@ -192,7 +341,13 @@ export class ClaudeCliEngine implements Engine {
             return reject(new Error(`Claude Code가 오류로 종료했습니다(코드 ${String(code)}).${hint ? ` ${hint}` : ''}`));
           }
           if (!text) return reject(new Error('Claude Code가 빈 응답을 돌려주었습니다.'));
-          resolve({ text, usage: { inputTokens: state.inputTokens, outputTokens: state.outputTokens }, sessionId: state.sessionId, files: [] });
+          resolve({
+            text,
+            usage: { inputTokens: state.inputTokens, outputTokens: state.outputTokens, cacheReadTokens: state.cacheReadTokens },
+            costUsd: state.costUsd,
+            sessionId: state.sessionId,
+            files: [],
+          });
         });
       });
 

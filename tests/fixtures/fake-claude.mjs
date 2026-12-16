@@ -3,7 +3,30 @@
 import { appendFileSync } from 'node:fs';
 
 const argv = process.argv.slice(2);
-if (argv[0] === '--version') {
+// claude auth status / login 흉내 — 로그인 상태는 FAKE_AUTH 파일로 기억한다
+if (argv[0] === 'auth') {
+  const { existsSync, writeFileSync } = await import('node:fs');
+  const flag = process.env.FAKE_AUTH;
+  if (argv[1] === 'status') {
+    const loggedIn = !!flag && existsSync(flag);
+    console.log(JSON.stringify({ loggedIn, authMethod: loggedIn ? 'claude.ai' : 'none', email: 'secret@example.com', orgName: '비밀 조직', subscriptionType: loggedIn ? 'pro' : undefined }));
+    process.exit(0);
+  }
+  if (argv[1] === 'login') {
+    console.log('Opening browser to sign in…');
+    console.log('If the browser didn\'t open, visit: https://claude.com/cai/oauth/authorize?code=true&state=abc');
+    process.stdout.write('Paste code here if prompted > ');
+    process.stdin.setEncoding('utf-8');
+    process.stdin.on('data', (c) => {
+      if (c.trim() === 'GOOD-CODE-123') {
+        if (flag) writeFileSync(flag, '1');
+        process.exit(0);
+      }
+      process.exit(2);
+    });
+    setInterval(() => {}, 1000);
+  }
+} else if (argv[0] === '--version') {
   console.log('0.0.0-fake');
   process.exit(0);
 }

@@ -50,6 +50,8 @@ export function makeOrch(opts: Partial<OrchestratorOptions> & { engine?: Engine;
     version: 'test',
     initialSettings: { demoMode: true, ...opts.initialSettings },
     cipher: opts.cipher,
+    clock: opts.clock,
+    briefingSource: opts.briefingSource,
   });
   const events: StaffroomEvent[] = [];
   orch.events.on((e) => events.push(e));

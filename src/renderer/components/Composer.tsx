@@ -32,6 +32,7 @@ export function Composer() {
   const agents = useStore((s) => s.snap?.agents);
   const draft = useStore((s) => s.draft);
   const [owner, setOwner] = useState('');
+  const [team, setTeam] = useState(false);
   const [text, setText] = useState('');
   const [atts, setAtts] = useState<Att[]>([]);
   const [busy, setBusy] = useState(false);
@@ -81,7 +82,7 @@ export function Composer() {
     if (busy || text.trim().length < 2) return;
     setBusy(true);
     try {
-      const t = await api().submitTask({ text, attachments: atts, ...(owner ? { agentId: owner } : {}) });
+      const t = await api().submitTask({ text, attachments: atts, ...(owner ? { agentId: owner } : {}), ...(team ? { team: true } : {}) });
       toast('ok', `접수했어요 (${t.type}${t.sensitivity >= 2 ? ' · 학생 정보 비식별 처리' : ''})`);
       setText('');
       setAtts([]);
@@ -159,6 +160,9 @@ export function Composer() {
                 </option>
               ))}
           </select>
+        </label>
+        <label className="team-pick small" title="팀장이 요청을 2~4개로 나눠 동료들에게 맡기고, 모두 끝나면 한 편으로 합쳐요. 큰 업무(행사 계획·학기 정리 등)에 좋아요.">
+          <input type="checkbox" checked={team} onChange={(e) => setTeam(e.target.checked)} /> 팀으로 나눠 맡기기
         </label>
         <span className="hint" aria-live="polite">
           {note || '학생 이름·학번·연락처는 자동으로 비식별 처리돼요. 비밀번호·API 키는 입력하지 마세요. (Ctrl+K: 빠른 명령)'}

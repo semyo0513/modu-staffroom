@@ -117,7 +117,7 @@ export type TaskType = z.infer<typeof TaskTypeSchema>;
 export const StepStatusSchema = z.enum(['todo', 'doing', 'blocked', 'review', 'awaiting_approval', 'done', 'failed']);
 export type StepStatus = z.infer<typeof StepStatusSchema>;
 
-export const StepKeySchema = z.enum(['execute', 'review', 'approval']);
+export const StepKeySchema = z.enum(['delegate', 'execute', 'review', 'approval']);
 export type StepKey = z.infer<typeof StepKeySchema>;
 
 export const ExternalKindSchema = z.enum(['send_official_doc', 'submit_approval', 'neis_input', 'calendar_event', 'send_note']);
@@ -138,6 +138,12 @@ export const TaskStepSchema = z.object({
   approvalId: z.string().optional(),
   startedAt: z.number().optional(),
   endedAt: z.number().optional(),
+  /** 다음 작성 때 반영할 교사의 추가 지시 (비식별 상태) */
+  instruction: z.string().max(4000).optional(),
+  /** 교사 지시로 다시 작성한 횟수 (검수 반려 횟수와 따로 센다) */
+  steers: z.number().int().min(0).optional(),
+  /** 이어서 대화할 엔진 세션 (Claude Code) */
+  sessionId: z.string().max(80).optional(),
 });
 export type TaskStep = z.infer<typeof TaskStepSchema>;
 
@@ -180,6 +186,15 @@ export const TaskSchema = z.object({
   summary: z.string().optional(),
   /** 이 업무에서 앱이 집계한 토큰 (모의 엔진이면 추정값) */
   usage: z.object({ input: z.number(), output: z.number(), estimated: z.boolean() }).optional(),
+  /** 지금 단계가 끝나면 멈춘다 */
+  hold: z.boolean().optional(),
+  /** 교사가 멈춰 둔 상태 (이어서 진행하면 풀린다) */
+  paused: z.boolean().optional(),
+  /** 작성 중에 받은 교사 지시 — 이번 작성이 끝나면 반영한다 (비식별 상태) */
+  pendingNotes: z.array(z.string().max(1000)).max(10).optional(),
+  /** 팀 분담: 이 업무를 나눠 맡은 동료 업무들 / 이 업무를 맡긴 상위 업무 */
+  childIds: z.array(z.string()).max(4).optional(),
+  parentId: z.string().optional(),
 });
 export type Task = z.infer<typeof TaskSchema>;
 
@@ -198,6 +213,8 @@ export const SubmitTaskInputSchema = z.object({
     .default([]),
   /** 담당 에이전트를 직접 지정한다 (없으면 업무 종류에 따라 자동) */
   agentId: z.string().regex(/^[a-z0-9-]{2,24}$/).optional(),
+  /** 팀장이 업무를 나눠 동료에게 맡기고, 결과를 모아 한 편으로 합친다 */
+  team: z.boolean().optional(),
 });
 export type SubmitTaskInput = z.input<typeof SubmitTaskInputSchema>;
 
@@ -265,6 +282,14 @@ export const SettingsSchema = z.object({
   reviewRounds: z.number().int().min(0).max(3),
   /** 하루 토큰 한도 (0이면 한도 없음). 앱이 집계한 값 기준이며 실제 요금제 사용량과 다를 수 있다. */
   dailyTokenBudget: z.number().int().min(0).max(100_000_000),
+  /** 규칙 점검을 통과한 초안을 검수 에이전트가 AI로 한 번 더 읽는다 (실제 엔진일 때만) */
+  aiReview: z.boolean(),
+  /** 창을 닫아도 알림 영역(트레이)에 남아 예약 작업을 돌린다 (데스크톱) */
+  keepInTray: z.boolean(),
+  /** 알림을 텔레그램으로도 보낸다 (봇 토큰은 암호화 저장소, 업무 제목은 비식별 상태로만 보낸다) */
+  telegramNotify: z.boolean(),
+  /** 텔레그램 대화방 번호 */
+  telegramChatId: z.string().regex(/^(-?\d{1,20})?$/, '대화방 번호는 숫자만 입력해 주세요.'),
 });
 export type Settings = z.infer<typeof SettingsSchema>;
 
@@ -282,6 +307,10 @@ export const DEFAULT_SETTINGS: Settings = {
   ollamaUrl: 'http://127.0.0.1:11434',
   reviewRounds: 2,
   dailyTokenBudget: 300_000,
+  aiReview: true,
+  keepInTray: true,
+  telegramNotify: false,
+  telegramChatId: '',
 };
 
 /* ───────── 스냅샷·이벤트 ───────── */
@@ -356,6 +385,26 @@ export interface LoginProgress {
   at: number;
 }
 
+/** Claude 구독의 실제 사용률. utilization은 0~1 */
+export interface SubscriptionLimits {
+  /** 'allowed' · 'allowed_warning' · 'rejected' 등 (CLI가 보낸 그대로) */
+  status: string;
+  fiveHour: { utilization: number; resetsAt: number } | null;
+  sevenDay: { utilization: number; resetsAt: number } | null;
+  /** 이 값을 받은 시각 (ms) */
+  at: number;
+}
+
+/** 업무 진행 기록 한 줄 (작업 화면에 실시간으로 보이는 내용) */
+export type TraceKind = 'status' | 'tool' | 'text' | 'note' | 'usage' | 'error';
+export interface TraceEntry {
+  at: number;
+  agentId: string;
+  kind: TraceKind;
+  /** kind가 text이면 이벤트로는 새로 써진 부분(증분), 저장·조회 때는 합친 글 */
+  text: string;
+}
+
 export interface Snapshot {
   mode: 'demo' | 'live';
   platform: 'web' | 'electron';
@@ -372,6 +421,17 @@ export interface Snapshot {
   engines: Record<EngineId, EngineStatus>;
   usage: UsageSummary;
   schoolCard: SchoolCard;
+  /** Claude 구독 사용률 (실제 값, 마지막 실행 기준). 아직 모르면 null */
+  limits: SubscriptionLimits | null;
+  /** 마지막 예약 브리핑 */
+  briefing: BriefingNote | null;
+}
+
+/** 예약 브리핑 한 편 */
+export interface BriefingNote {
+  at: number;
+  /** 마크다운 */
+  text: string;
 }
 
 export type StaffroomEvent =
@@ -384,4 +444,9 @@ export type StaffroomEvent =
   | { type: 'speech'; agentId: string; text: string; ttlMs: number }
   | { type: 'settings'; settings: Settings }
   | { type: 'usage'; usage: UsageSummary }
-  | { type: 'login'; progress: LoginProgress };
+  | { type: 'login'; progress: LoginProgress }
+  | { type: 'trace'; taskId: string; entry: TraceEntry }
+  | { type: 'limits'; limits: SubscriptionLimits }
+  /** 알림 (데스크톱 알림·텔레그램·화면 토스트). plain은 비식별 상태 그대로의 글 — 외부(텔레그램)에는 이것만 보낸다 */
+  | { type: 'notify'; title: string; body: string; plain: string; level: 'info' | 'warn'; taskId?: string }
+  | { type: 'briefing'; briefing: BriefingNote };
