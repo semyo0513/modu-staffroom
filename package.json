@@ -1,6 +1,6 @@
 {
   "name": "modu-staffroom",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "모두의 교무실 — 캐릭터 에이전트 팀이 학교 업무를 나눠 처리하는 데스크톱 앱 (창순기획)",
   "private": true,
   "type": "module",

@@ -6,7 +6,7 @@
 - 윈도우 설치 파일: [Releases](https://github.com/semyo0513/modu-staffroom/releases)
 - 설계 전체: [`docs/계획.md`](docs/계획.md) · 보안과 검증 상태: [`docs/보안과_검증.md`](docs/보안과_검증.md)
 
-> ⚠ 이 버전(v0.2.0)은 **두 번째 동작 버전**입니다. 실제 Claude Code 연결, **윈도우에서의 자동 로그인**, 실제 나이스 응답, 윈도우 설치 파일, 학교 보안 정책 적합성은 아직 **직접 확인하지 못한 항목**입니다. 반드시 [`docs/보안과_검증.md`](docs/보안과_검증.md)의 "검증하지 못한 것"을 먼저 읽어 주세요.
+> ⚠ 이 버전(v0.3.0)은 **시험 버전**입니다. 실제 Claude Code 연결과 나이스 응답은 개발 PC에서 확인했지만, **윈도우에서의 자동 로그인 전 과정**, 한글(hwp) 변환, 학교 보안 정책 적합성은 아직 **직접 확인하지 못한 항목**입니다. 반드시 [`docs/보안과_검증.md`](docs/보안과_검증.md)의 "검증하지 못한 것"을 먼저 읽어 주세요.
 
 ---
 
@@ -115,7 +115,7 @@ node scripts/audit-ui.mjs   # (웹 데모를 4173 포트로 띄운 뒤) 화면 �
 
 **배포 (GitHub Actions)**
 - `main`에 푸시 → `ci.yml`(타입·테스트·빌드), `pages.yml`(웹 데모를 GitHub Pages로 배포)
-- `git tag v0.2.0 && git push origin v0.2.0` → `release.yml`이 윈도우 설치 파일(`*-setup.exe`)과 포터블 exe를 Releases에 올림
+- `git tag v0.3.0 && git push origin v0.3.0` → `release.yml`이 윈도우 설치 파일(`*-setup.exe`)과 포터블 exe를 Releases에 올림
 - 설치 파일은 **코드 서명이 없어** SmartScreen 경고가 뜰 수 있습니다.
 
 ---
