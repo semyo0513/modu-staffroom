@@ -23,6 +23,7 @@ import { FsStorage } from './fs-storage';
 import { dispatch, type Handlers } from './ipc';
 import { LoginService, defaultAgentState, defaultCertNames } from './login-service';
 import { SiteWindow } from './site-driver';
+import { ChromeHost, ChromeSession, findChromium } from './chrome-driver';
 import { SafeStorageCipher, SecretStore, type SecretName } from './secrets';
 import { convertDocxToHwp, hwpAvailable, hwpModuleRegistered, registerHwpModule } from './hwp-export';
 import { markdownToDocx } from '../core/docx';
@@ -38,6 +39,7 @@ let win: BrowserWindow | null = null;
 let orchestrator: Orchestrator | null = null;
 let quitting = false;
 let loginService: LoginService | null = null;
+let chromeHost: ChromeHost | null = null;
 let tray: Tray | null = null;
 let trayHintShown = false;
 
@@ -142,6 +144,16 @@ async function boot(): Promise<void> {
   siteSession.setPermissionRequestHandler((_wc, permission, cb, details) => cb(permission.includes('local-network') && isAllowedSiteUrl(details.requestingUrl)));
   siteSession.setPermissionCheckHandler((_wc, permission, origin) => permission.includes('local-network') && isAllowedSiteUrl(origin));
   siteSession.on('will-download', (e) => e.preventDefault());
+  // 에듀파인·나이스는 이 PC의 크롬(없으면 엣지)으로 연다 — 앱 안의 창에서는 문서 열람 팝업이 뜨지 않았다.
+  // 크롬·엣지가 모두 없을 때만 앱 안의 창(SiteWindow)으로 연다.
+  const chromium = process.platform === 'win32' ? findChromium() : null;
+  chromeHost = chromium ? new ChromeHost(chromium.exe, chromium.label, join(userData, 'chrome-site-profile')) : null;
+  const confirmTakeover = async (message: string) => {
+    const opts = { type: 'question' as const, buttons: ['기존 접속 끊고 계속', '취소'], defaultId: 1, cancelId: 1, title: '다른 곳에서 접속 중', message: '다른 곳에서 이미 접속 중이에요.', detail: `계속하면 다른 곳(학교 PC 등)의 접속이 끊겨요.\n\n사이트 안내: ${message.slice(0, 160)}` };
+    const r = win && !win.isDestroyed() ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts);
+    return r.response === 0;
+  };
+  const host = chromeHost;
   const login = new LoginService({
     file: join(userData, 'login.json'),
     platform: process.platform,
@@ -151,15 +163,9 @@ async function boot(): Promise<void> {
     certNames: defaultCertNames,
     emit: (progress) => orch.events.emit({ type: 'login', progress }),
     openWindow: (target) =>
-      new SiteWindow({
-        partition: sitePartition,
-        title: `업무 사이트 · ${TARGET_LABEL[target]}`,
-        confirmTakeover: async (message) => {
-          const opts = { type: 'question' as const, buttons: ['기존 접속 끊고 계속', '취소'], defaultId: 1, cancelId: 1, title: '다른 곳에서 접속 중', message: '다른 곳에서 이미 접속 중이에요.', detail: `계속하면 다른 곳(학교 PC 등)의 접속이 끊겨요.\n\n사이트 안내: ${message.slice(0, 160)}` };
-          const r = win && !win.isDestroyed() ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts);
-          return r.response === 0;
-        },
-      }),
+      host
+        ? new ChromeSession({ host, confirmTakeover })
+        : new SiteWindow({ partition: sitePartition, title: `업무 사이트 · ${TARGET_LABEL[target]}`, confirmTakeover }),
   });
   await login.load();
   loginService = login;
@@ -515,6 +521,7 @@ app.on('before-quit', (e) => {
   const o = orchestrator;
   o.dispose();
   loginService?.closeAll();
+  chromeHost?.detach(); // 크롬 창은 열어 둔다 — 작업 중인 문서를 잃지 않게
   tray?.destroy();
   tray = null;
   void o.flush().finally(() => app.exit(0));

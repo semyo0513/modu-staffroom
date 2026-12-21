@@ -30,6 +30,8 @@ export interface SiteSession extends PageDriver {
   focusWindow(): void;
   isAlive(): boolean;
   close(): void;
+  /** 앱을 끌 때 — 있으면 close 대신 부른다 (크롬 창은 닫지 않는다) */
+  detach?(): void;
 }
 
 export interface LoginDeps {
@@ -180,7 +182,10 @@ export class LoginService {
   }
 
   closeAll(): void {
-    for (const w of this.windows.values()) if (w.isAlive()) w.close();
+    for (const w of this.windows.values()) {
+      if (w.detach) w.detach();
+      else if (w.isAlive()) w.close();
+    }
     this.windows.clear();
   }
 }
