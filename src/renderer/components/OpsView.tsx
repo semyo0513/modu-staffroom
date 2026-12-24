@@ -4,6 +4,7 @@ import type { TriggerView } from '@core/triggers';
 import { errMsg } from '@core/util';
 import { opsSummary, publicTitle, workloads } from '@core/workload';
 import { actions, agentName, api, toast, useStore } from '../store';
+import { when } from './TriggersPanel';
 import { STEP_STATUS, dateTimeText } from './common';
 
 const minutes = (m: number): string => (m < 1 ? '1분 미만' : m < 60 ? `${Math.round(m)}분` : `${Math.floor(m / 60)}시간 ${Math.round(m % 60)}분`);
@@ -132,7 +133,7 @@ export function OpsView() {
               <li key={t.id}>
                 <span className="today-title">{t.name}</span>
                 <span className="today-who">
-                  {t.enabled ? `매번 ${t.time}` : '꺼져 있음'}
+                  {t.enabled ? when(t) : '꺼져 있음'}
                   {t.agentId && ` · ${agentName(snap, t.agentId)}`} · {t.lastRun ? `마지막 실행 ${dateTimeText(t.lastRun)}` : '아직 실행한 적 없음'}
                 </span>
               </li>

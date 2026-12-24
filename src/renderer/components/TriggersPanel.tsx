@@ -5,7 +5,7 @@ import { errMsg } from '@core/util';
 import { api, toast, useStore } from '../store';
 import { Badge } from './common';
 
-const when = (t: TriggerView) => `${[1, 2, 3, 4, 5].every((d) => t.days.includes(d)) && t.days.length === 5 ? '평일' : t.days.map((d) => DAY_NAMES[d]).join('·')} ${t.time}`;
+export const when = (t: TriggerView) => `${[1, 2, 3, 4, 5].every((d) => t.days.includes(d)) && t.days.length === 5 ? '평일' : t.days.map((d) => DAY_NAMES[d]).join('·')} ${t.time}`;
 
 function TriggerEditor(props: { initial?: TriggerView; onDone(list?: TriggerView[]): void }) {
   const agents = useStore((s) => s.snap?.agents ?? []);

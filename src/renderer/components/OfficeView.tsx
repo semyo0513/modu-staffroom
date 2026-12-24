@@ -165,15 +165,7 @@ export function OfficeView({ children }: { children?: ReactNode }) {
             </button>
           );
         })}
-      </div>
-      {!narrow && (
-        <div className="stage-frame">
-          <div className="stage" ref={hostRef} style={{ aspectRatio: ratio }} />
-          {failed && (
-            <div className="stage-fallback" role="status">
-              그래픽을 표시할 수 없어 명단으로 대신 보여드려요. (이 브라우저에서 WebGL을 쓸 수 없는 것 같아요.)
-            </div>
-          )}
+        {!narrow && !failed && (
           <div className="stage-tools" role="group" aria-label="화면 조절">
             <button className="icon-btn" aria-label="확대" onClick={() => scene?.zoomBy(1.25)}>
               ＋
@@ -185,6 +177,16 @@ export function OfficeView({ children }: { children?: ReactNode }) {
               ⤢
             </button>
           </div>
+        )}
+      </div>
+      {!narrow && (
+        <div className="stage-frame">
+          <div className="stage" ref={hostRef} style={{ aspectRatio: ratio }} />
+          {failed && (
+            <div className="stage-fallback" role="status">
+              그래픽을 표시할 수 없어 명단으로 대신 보여드려요. (이 브라우저에서 WebGL을 쓸 수 없는 것 같아요.)
+            </div>
+          )}
         </div>
       )}
       <div className="office-composer">{children}</div>
