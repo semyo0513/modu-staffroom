@@ -1,38 +1,34 @@
 /** 사무실 배치·색상표 — 장면(scene)과 캐릭터(person)가 함께 쓴다. */
 export type SceneTheme = 'light' | 'dark';
 
-/** 사무실 크기 — 에이전트가 7명 이상이면 책상 줄이 늘어나 세로로 길어진다 (setWorldFor로 갱신) */
-export const WORLD = { w: 1040, h: 680 };
-export const COLS = [170, 430, 690];
-export const ROW_Y = [270, 480, 690, 900];
-export const ROWS: number[] = [270, 480];
-export const CORRIDOR_Y = 375;
-export const BOTTOM_AISLE_Y = 600;
-export const DESKS_PER_ROW = 3;
-export const MAX_DESKS = ROW_Y.length * DESKS_PER_ROW;
-
-/** 책상 줄 수 (최소 2줄) */
-export const rowsFor = (agentCount: number): number => Math.max(2, Math.min(ROW_Y.length, Math.ceil(agentCount / DESKS_PER_ROW)));
-
-/** 에이전트 수에 맞게 사무실 크기를 바꾼다. 바뀌었으면 true */
-export function setWorldFor(agentCount: number): boolean {
-  const rows = rowsFor(agentCount);
-  const h = 680 + (rows - 2) * 210;
-  if (WORLD.h === h && ROWS.length === rows) return false;
-  WORLD.h = h;
-  ROWS.length = 0;
-  ROWS.push(...ROW_Y.slice(0, rows));
-  return true;
+/**
+ * 부서별 방 배치. 한 줄에 방 3개(4개면 2개씩)를 놓고, 방마다 필요한 만큼 책상 줄을 늘린다.
+ * 방 아래에는 복도가 있고, 모든 복도는 오른쪽 휴게실로 이어진다 (캐릭터가 벽을 뚫지 않게).
+ */
+export interface RoomInput {
+  id: string;
+  name: string;
+  /** 이 부서의 직원 수 */
+  count: number;
 }
-export const PANTRY_ENTRY = { x: 812, y: CORRIDOR_Y };
-export const PANTRY_SPOTS = [
-  { x: 872, y: 292 },
-  { x: 940, y: 300 },
-  { x: 905, y: 440 },
-  { x: 850, y: 520 },
-  { x: 955, y: 520 },
-  { x: 880, y: 590 },
-];
+export interface Room extends RoomInput {
+  index: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  color: number;
+  corridorY: number;
+  desks: { x: number; y: number }[];
+}
+export interface OfficeLayout {
+  w: number;
+  h: number;
+  rooms: Room[];
+  corridors: number[];
+  lounge: { x: number; y: number; w: number; h: number };
+  spots: { x: number; y: number }[];
+}
 
 export interface Seat {
   index: number;
@@ -41,14 +37,71 @@ export interface Seat {
   seat: { x: number; y: number };
   /** 책상 옆 통로 x 좌표 */
   sideX: number;
+  /** 방 앞 복도 y 좌표 */
+  corridorY: number;
+  /** 휴게실 입구 x 좌표 */
+  loungeX: number;
 }
 
-export function seatFor(index: number): Seat {
-  const col = index % 3;
-  const row = Math.min(Math.floor(index / DESKS_PER_ROW), ROW_Y.length - 1);
-  const dx = COLS[col]!;
-  const dy = ROW_Y[row]!;
-  return { index, desk: { x: dx, y: dy }, seat: { x: dx, y: dy - 18 }, sideX: dx + 112 };
+const ROOMS_W = 1080;
+const LOUNGE_W = 170;
+export const CELL_W = 180;
+/** 간판 줄 + 말풍선이 뜨는 자리 */
+export const WALL_H = 112;
+const DESK_TOP = 204;
+const DESK_GAP = 214;
+const DESK_BOTTOM = 96;
+export const CORRIDOR_H = 48;
+/** 부서 색 (간판·바닥에 옅게 쓴다) */
+export const DEPT_COLORS = [0x2f6f4f, 0x9a5b2e, 0x3b6fb6, 0xb5527a, 0x6b57a5, 0x2a7f86, 0x8a7a1f, 0xa8483a, 0x55606b];
+export const deptColor = (index: number): number => DEPT_COLORS[index % DEPT_COLORS.length]!;
+
+export function computeLayout(input: readonly RoomInput[]): OfficeLayout {
+  const perRow = input.length === 4 ? 2 : 3;
+  const rooms: Room[] = [];
+  const corridors: number[] = [];
+  let y = 0;
+  for (let i = 0; i < input.length; i += perRow) {
+    const line = input.slice(i, i + perRow);
+    const w = ROOMS_W / line.length;
+    const cols = Math.floor(w / CELL_W);
+    const deskRows = Math.max(...line.map((r) => Math.max(1, Math.ceil(r.count / cols))));
+    const h = DESK_TOP + (deskRows - 1) * DESK_GAP + DESK_BOTTOM;
+    const corridorY = y + h + CORRIDOR_H / 2;
+    line.forEach((r, k) => {
+      const x = k * w;
+      const n = Math.max(r.count, 2);
+      const desks = Array.from({ length: n }, (_, d) => {
+        const row = Math.floor(d / cols);
+        const inRow = Math.min(cols, n - row * cols);
+        return { x: x + w / 2 + ((d % cols) - (inRow - 1) / 2) * CELL_W, y: y + DESK_TOP + row * DESK_GAP };
+      });
+      rooms.push({ ...r, index: i + k, x, y, w, h, color: deptColor(i + k), corridorY, desks });
+    });
+    corridors.push(corridorY);
+    y += h + CORRIDOR_H;
+  }
+  const lounge = { x: ROOMS_W, y: 0, w: LOUNGE_W, h: y };
+  const spots = [
+    { fx: 0.3, fy: 0.42 },
+    { fx: 0.72, fy: 0.42 },
+    { fx: 0.28, fy: 0.68 },
+    { fx: 0.74, fy: 0.68 },
+    { fx: 0.3, fy: 0.84 },
+    { fx: 0.72, fy: 0.84 },
+  ].map((s) => ({ x: lounge.x + lounge.w * s.fx, y: y * s.fy }));
+  return { w: ROOMS_W + LOUNGE_W, h: y, rooms, corridors, lounge, spots };
+}
+
+export function seatIn(layout: OfficeLayout, room: Room, k: number): Seat {
+  const d = room.desks[Math.min(k, room.desks.length - 1)]!;
+  return { index: room.index * 12 + k, desk: d, seat: { x: d.x, y: d.y - 18 }, sideX: d.x + CELL_W / 2, corridorY: room.corridorY, loungeX: layout.lounge.x + 20 };
+}
+
+/** 두 색을 섞는다 (k=0이면 a, 1이면 b) */
+export function mix(a: number, b: number, k: number): number {
+  const ch = (s: number) => Math.round(((a >> s) & 255) * (1 - k) + ((b >> s) & 255) * k);
+  return (ch(16) << 16) | (ch(8) << 8) | ch(0);
 }
 
 export interface Palette {

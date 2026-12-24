@@ -178,6 +178,8 @@ async function boot(): Promise<void> {
     cancelTask: (id: string) => orch.cancelTask(id),
     steerTask: (id: string, text: string) => orch.steerTask(id, text),
     holdTask: (id: string, hold: boolean) => orch.holdTask(id, hold),
+    arrangeTask: (id: string, action: never) => orch.arrangeTask(id, action),
+    saveDepartments: (list: never) => orch.saveDepartments(list),
     getTaskTrace: (id: string) => orch.getTaskTrace(id),
     // 결과물을 Word(docx)·한글(hwp) 파일로 작업 폴더의 exports/<업무ID>/에 저장한다 (실명 복원본)
     exportOutput: async (path: string, format: 'docx' | 'hwp') => {

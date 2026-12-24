@@ -7,6 +7,7 @@ import { ClaudeAccountCard } from './ClaudeAccountCard';
 import { SkillsPanel } from './SkillsPanel';
 import { HwpCard } from './HwpCard';
 import { ChecksCard } from './ChecksCard';
+import { DepartmentsPanel } from './DepartmentsPanel';
 import { TelegramCard, TriggersPanel } from './TriggersPanel';
 
 export function SettingsView() {
@@ -103,6 +104,7 @@ export function SettingsView() {
         )}
       </section>
 
+      <DepartmentsPanel />
       <SkillsPanel />
       <TriggersPanel />
       {!web && <TelegramCard />}

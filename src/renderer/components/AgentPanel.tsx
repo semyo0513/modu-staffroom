@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { defaultAgentById, stripCommonRules } from '@core/agents';
+import { departmentOf } from '@core/departments';
 import { doneCount, levelFor } from '@core/levels';
 import type { Avatar as AvatarT, EngineId } from '@core/types';
 import { errMsg } from '@core/util';
@@ -26,6 +27,7 @@ export function AgentPanel({ agentId }: { agentId: string }) {
   const engines = useStore((s) => s.snap?.engines);
   const mode = useStore((s) => s.snap?.mode);
   const tasks = useStore((s) => s.snap?.tasks);
+  const departments = useStore((s) => s.snap?.departments) ?? [];
   const [tab, setTab] = useState<Tab>('profile');
   const [name, setName] = useState(agent?.name ?? '');
   const [role, setRole] = useState(agent?.role ?? '');
@@ -85,6 +87,13 @@ export function AgentPanel({ agentId }: { agentId: string }) {
   const setEngine = async (v: string) => {
     try {
       await api().updateAgent(agent.id, { engine: v === '' ? null : (v as EngineId) });
+    } catch (e) {
+      toast('err', errMsg(e));
+    }
+  };
+  const setDept = async (deptId: string) => {
+    try {
+      await api().updateAgent(agent.id, { deptId });
     } catch (e) {
       toast('err', errMsg(e));
     }
@@ -172,6 +181,16 @@ export function AgentPanel({ agentId }: { agentId: string }) {
           <label className="field">
             <span>담당 영역 (쉼표로 구분)</span>
             <input className="input" value={skills} onChange={(e) => setSkills(e.target.value)} />
+          </label>
+          <label className="field">
+            <span>소속 부서 (고르면 바로 자리를 옮겨요)</span>
+            <select className="input" value={departments.length ? departmentOf(agent, departments) : ''} onChange={(e) => void setDept(e.target.value)}>
+              {departments.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name}
+                </option>
+              ))}
+            </select>
           </label>
           <label className="field">
             <span>사용할 AI 엔진</span>

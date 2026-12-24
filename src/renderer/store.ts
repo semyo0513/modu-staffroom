@@ -7,7 +7,7 @@ import type { DemoScenario } from '@core/scenarios';
 import type { LoginProgress, LoginTarget, Snapshot, StaffroomEvent, TraceEntry } from '@core/types';
 import { Emitter, errMsg } from '@core/util';
 
-export type View = 'office' | 'board' | 'school' | 'log' | 'settings';
+export type View = 'office' | 'board' | 'ops' | 'school' | 'log' | 'settings';
 /** 위에 겹쳐 뜨는 화면 (한 번에 하나) */
 export type SchoolSub = 'meal' | 'timetable' | 'schedule';
 export type Overlay = null | 'usage' | 'palette' | 'recipes' | 'newAgent';
@@ -123,6 +123,8 @@ function reduce(snap: Snapshot, e: StaffroomEvent): Snapshot {
       return { ...snap, runtime: { ...snap.runtime, [e.agentId]: e.runtime } };
     case 'agents':
       return { ...snap, agents: e.agents, retired: e.retired };
+    case 'departments':
+      return { ...snap, departments: e.departments };
     case 'usage':
       return { ...snap, usage: e.usage };
     case 'task':

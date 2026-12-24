@@ -150,6 +150,11 @@ export interface PlanStep {
   agentId: string;
 }
 
+/** 업무 종류의 기본 담당 */
+export function ownerFor(type: TaskType, agents: AgentProfile[]): AgentProfile | undefined {
+  return agents.find((a) => a.roleKey === OWNER_BY_TYPE[type]) ?? agents.find((a) => a.roleKey === 'lead') ?? agents[0];
+}
+
 /** 분류 결과로 단계 계획을 만든다: 작성 → 검수 → (외부 작업이 있으면) 승인 */
 export function buildPlan(cls: Classification, agents: AgentProfile[], ownerId?: string): PlanStep[] {
   const lead = agents.find((a) => a.roleKey === 'lead') ?? agents[0]!;

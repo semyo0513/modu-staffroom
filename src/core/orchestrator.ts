@@ -28,10 +28,14 @@ import { BUILTIN_SKILLS, SkillInputSchema, formatSkillFile, matchSkills, parseSk
 import { CircuitBreaker, SafetyGate } from './safety';
 import { UsageLedger } from './usage';
 import type { Storage } from './storage';
+import { DEFAULT_DEPARTMENTS, DepartmentListSchema, departmentOf, type Department } from './departments';
+import { WorkQueue } from './work-queue';
+import { compareQueue, currentStep } from './workload';
 import {
   AgentPatchSchema,
   AgentProfileSchema,
   ApprovalSchema,
+  ArrangeActionSchema,
   MAX_ACTIVE_AGENTS,
   NewAgentInputSchema,
   SchoolCardSchema,
@@ -45,6 +49,7 @@ import {
   type AgentProfile,
   type AgentRuntime,
   type AgentStatus,
+  type ArrangeAction,
   type Approval,
   type Briefing,
   type ExternalKind,
@@ -212,6 +217,7 @@ export class Orchestrator {
 
   private settings: Settings;
   private agents: AgentProfile[] = DEFAULT_AGENTS.map((a) => ({ ...a }));
+  private departments: Department[] = DEFAULT_DEPARTMENTS.map((d) => ({ ...d }));
   private runtime = new Map<string, AgentRuntime>();
   private tasks = new Map<string, Task>();
   private approvals = new Map<string, Approval>();
@@ -245,7 +251,14 @@ export class Orchestrator {
   private notifiedStatus = new Map<string, string>();
   /** 결과물 본문 캐시 (경로 → 비식별 본문). 결과물은 새 판이 나오면 경로가 달라진다 */
   private memoryCache = new Map<string, string>();
-  private locks = new Map<string, Promise<void>>();
+  private readonly queue = new WorkQueue(
+    () => this.settings.maxConcurrent,
+    (a, b) => {
+      const x = this.tasks.get(a);
+      const y = this.tasks.get(b);
+      return x && y ? compareQueue(x, y) : 0;
+    },
+  );
   private writeChain: Promise<void> = Promise.resolve();
   private timers = new Set<ReturnType<typeof setTimeout>>();
   private initialized = false;
@@ -299,6 +312,14 @@ export class Orchestrator {
       if (raw) this.agents = this.loadAgents(JSON.parse(raw) as unknown);
     } catch {
       /* 기본 에이전트 사용 */
+    }
+    // 부서
+    try {
+      const raw = await this.storage.read('config/departments.json');
+      const r = raw ? DepartmentListSchema.safeParse(JSON.parse(raw)) : null;
+      if (r?.success) this.departments = r.data;
+    } catch {
+      /* 기본 부서 사용 */
     }
     // 학교 정보 카드
     try {
@@ -573,7 +594,7 @@ export class Orchestrator {
       const s = saved.find((x) => x.id === def.id);
       if (!s) return { ...def };
       let a: AgentProfile = { ...def };
-      for (const key of ['name', 'role', 'skills', 'systemPrompt', 'avatar', 'engine', 'model'] as const) {
+      for (const key of ['name', 'role', 'skills', 'systemPrompt', 'avatar', 'engine', 'model', 'deptId'] as const) {
         let v = s[key];
         if (v === undefined) continue; // 저장본에 없는 항목은 기본값을 유지한다
         if (key === 'systemPrompt' && typeof v === 'string') v = stripCommonRules(v);
@@ -597,6 +618,7 @@ export class Orchestrator {
         skills: s.skills ?? [],
         budget: { ...DEFAULT_BUDGET },
         systemPrompt: typeof s.systemPrompt === 'string' ? stripCommonRules(s.systemPrompt) : '',
+        deptId: typeof s.deptId === 'string' ? s.deptId : undefined,
         archived: s.archived === true ? true : undefined,
       };
       const r = AgentProfileSchema.safeParse(candidate);
@@ -625,17 +647,13 @@ export class Orchestrator {
     if (this.activeAgents().some((a) => a.id !== exceptId && a.name.toLowerCase() === name.toLowerCase())) throw new UserError('같은 이름의 에이전트가 이미 있어요. 다른 이름을 써 주세요.');
   }
 
-  private lock<T>(agentId: string, fn: () => Promise<T>): Promise<T> {
-    const prev = this.locks.get(agentId) ?? Promise.resolve();
-    const run = prev.then(fn, fn);
-    this.locks.set(
-      agentId,
-      run.then(
-        () => undefined,
-        () => undefined,
-      ),
-    );
-    return run;
+  /** 단계를 실행할 차례가 되면 fn을 돌린다. 기다리는 동안 담당이 바뀌었거나 취소됐으면 돌리지 않는다 */
+  private async inQueue(task: Task, step: TaskStep, fn: () => Promise<void>): Promise<void> {
+    const agentId = step.agentId;
+    await this.queue.run(agentId, task.id, async () => {
+      if (this.cancelled.has(task.id) || step.agentId !== agentId || step.status !== 'todo') return;
+      await fn();
+    });
   }
 
   /* ───────── 업무 접수 ───────── */
@@ -717,6 +735,7 @@ export class Orchestrator {
       createdAt: now,
       updatedAt: now,
       ...(internal ? { parentId: internal.parentId } : {}),
+      ...(internal && this.tasks.get(internal.parentId)?.urgent ? { urgent: true } : {}),
     };
     this.tasks.set(id, task);
     for (let i = 0; i < stored.length; i++) await this.storage.write(inputPath(id, i, stored[i]!.name), stored[i]!.content);
@@ -774,7 +793,7 @@ export class Orchestrator {
       await this.pauseAt(task, step);
       return false;
     }
-    if (step.key === 'delegate') await this.delegateStep(task, step);
+    if (step.key === 'delegate') await this.inQueue(task, step, () => this.delegateStep(task, step));
     else if (step.key === 'execute') await this.execStep(task, step);
     else if (step.key === 'review') await this.reviewStep(task, step);
     else await this.approvalStep(task, step);
@@ -940,8 +959,7 @@ export class Orchestrator {
 
   private async execStep(task: Task, step: TaskStep): Promise<void> {
     const agent = this.agent(step.agentId);
-    await this.lock(agent.id, async () => {
-      if (this.cancelled.has(task.id)) return;
+    await this.inQueue(task, step, async () => {
       const attempt = step.attempts + 1;
       step.attempts = attempt;
       step.startedAt = this.clock.now();
@@ -1115,8 +1133,7 @@ export class Orchestrator {
 
   private async reviewStep(task: Task, step: TaskStep): Promise<void> {
     const reviewer = this.agent(step.agentId);
-    await this.lock(reviewer.id, async () => {
-      if (this.cancelled.has(task.id)) return;
+    await this.inQueue(task, step, async () => {
       step.attempts += 1;
       step.startedAt = this.clock.now();
       step.endedAt = undefined;
@@ -1642,7 +1659,8 @@ export class Orchestrator {
       this.addTrace(taskId, 'teacher', 'note', '지금 단계가 끝나면 멈춰요.');
       this.save(task);
       this.persistTrace(taskId);
-      // 진행 중인 단계가 없으면 바로 멈춘다
+      // 진행 중인 단계가 없으면(대기줄에 있으면) 바로 멈춘다
+      this.queue.requeue(taskId);
       this.kick(taskId);
       return;
     }
@@ -1696,11 +1714,72 @@ export class Orchestrator {
     this.kick(taskId);
   }
 
+  /** 대기줄 정리 — 급한 일 표시, 순서 바꾸기, 다른 직원에게 넘기기 */
+  async arrangeTask(taskId: string, action: ArrangeAction): Promise<void> {
+    const p = ArrangeActionSchema.safeParse(action);
+    if (!p.success) throw new UserError('요청 형식이 올바르지 않습니다.');
+    const task = this.tasks.get(taskId);
+    if (!task) throw new UserError('업무를 찾을 수 없습니다.');
+    if (task.status === 'done' || this.cancelled.has(taskId)) throw new UserError('이미 끝난 업무예요.');
+    const a = p.data;
+    const pii = task.sensitivity >= 2;
+
+    if (a.kind === 'urgent') {
+      // 팀으로 나눈 업무면 동료 업무도 함께 앞당긴다
+      const family = [task, ...(task.childIds ?? []).map((id) => this.tasks.get(id)).filter((t): t is Task => !!t && t.status !== 'done' && t.status !== 'failed')];
+      for (const t of family) {
+        t.urgent = a.on || undefined;
+        this.save(t);
+      }
+      await this.log.add({ actor: '교사', event: a.on ? '급한 업무로 표시' : '급한 표시 해제', detail: task.title, taskId, piiAccess: pii });
+      return;
+    }
+
+    const step = currentStep(task);
+    if (!step || step.status !== 'todo') throw new UserError('차례를 기다리는 업무만 바꿀 수 있어요.');
+
+    if (a.kind === 'move') {
+      const line = [...this.tasks.values()]
+        .filter((t) => {
+          const s = currentStep(t);
+          return s?.agentId === step.agentId && s.status === 'todo' && t.status !== 'done' && t.status !== 'failed' && Boolean(t.urgent) === Boolean(task.urgent);
+        })
+        .sort(compareQueue);
+      const i = line.indexOf(task);
+      const j = a.dir === 'up' ? i - 1 : i + 1;
+      if (!line[j]) return;
+      [line[i], line[j]] = [line[j]!, line[i]!];
+      // 순서값이 같거나 뒤섞이지 않도록, 있던 값들을 정렬해 새 순서대로 다시 나눠 준다
+      const slots = line.map((t) => t.queueAt ?? t.createdAt).sort((x, y) => x - y);
+      for (let k = 1; k < slots.length; k++) if (slots[k]! <= slots[k - 1]!) slots[k] = slots[k - 1]! + 0.001;
+      line.forEach((t, k) => {
+        if ((t.queueAt ?? t.createdAt) === slots[k]) return;
+        t.queueAt = slots[k];
+        this.save(t);
+      });
+      return;
+    }
+
+    const next = this.activeAgents().find((x) => x.id === a.agentId);
+    if (!next) throw new UserError('넘겨받을 직원을 찾을 수 없어요.');
+    if (next.roleKey === 'review') throw new UserError('검수 담당은 작성 업무를 맡을 수 없어요. 다른 직원을 골라 주세요.');
+    if (step.key !== 'execute' || step.attempts > 0) throw new UserError('작성을 시작하기 전의 업무만 넘길 수 있어요.');
+    const from = step.agentId;
+    if (from === next.id) return;
+    for (const s of task.steps) if ((s.key === 'execute' || s.key === 'approval') && s.agentId === from) s.agentId = next.id;
+    this.save(task);
+    this.addTrace(taskId, 'teacher', 'note', `담당을 ${this.agent(from).name}에서 ${next.name}(으)로 바꿨어요.`);
+    this.persistTrace(taskId);
+    this.queue.requeue(taskId);
+    await this.log.add({ actor: '교사', event: '담당 변경', detail: `${this.agent(from).name} → ${next.name} · ${task.title}`, taskId, piiAccess: pii });
+  }
+
   async cancelTask(taskId: string): Promise<void> {
     const task = this.tasks.get(taskId);
     if (!task) throw new UserError('업무를 찾을 수 없습니다.');
     if (task.status === 'done') throw new UserError('이미 끝난 업무입니다.');
     this.cancelled.add(taskId);
+    this.queue.requeue(taskId);
     this.aborts.get(taskId)?.abort();
     for (const s of task.steps) {
       if (s.status !== 'done') {
@@ -1745,7 +1824,7 @@ export class Orchestrator {
     const safe = pii ? this.vault.deidentify(t).text : t;
     if (pii) this.saveVault();
 
-    return this.lock(agent.id, async () => {
+    const reply = await this.queue.run(agent.id, null, async () => {
       const resolved = await this.engines.resolve({ preferred: agent.engine, settings: this.settings, sensitivity: cls.sensitivity });
       if ('error' in resolved) throw new UserError(resolved.error);
       const overBudget = this.budgetBlock(resolved.engine.id);
@@ -1771,6 +1850,7 @@ export class Orchestrator {
         this.setRuntime(agent.id, { status: 'idle' });
       }
     });
+    return reply || '';
   }
 
   async updateAgent(id: string, patch: AgentPatch): Promise<void> {
@@ -1780,6 +1860,7 @@ export class Orchestrator {
     if (idx < 0) throw new UserError('에이전트를 찾을 수 없습니다.');
     const d = r.data;
     if (d.name !== undefined) this.assertNameFree(d.name, id);
+    if (d.deptId !== undefined) this.assertDept(d.deptId);
     this.assertSafeText(d.name ?? '', d.role ?? '', d.systemPrompt ?? '', ...(d.skills ?? []));
     const next = { ...this.agents[idx]!, ...d };
     const ok = AgentProfileSchema.safeParse(next);
@@ -1795,6 +1876,7 @@ export class Orchestrator {
     const d = p.data;
     if (this.activeAgents().length >= MAX_ACTIVE_AGENTS) throw new UserError(`에이전트는 ${MAX_ACTIVE_AGENTS}명까지 만들 수 있어요. 안 쓰는 에이전트를 삭제한 뒤 다시 만들어 주세요.`);
     this.assertNameFree(d.name);
+    if (d.deptId !== undefined) this.assertDept(d.deptId);
     this.assertSafeText(d.name, d.role, d.systemPrompt, ...d.skills);
     let id = '';
     do id = `c-${Math.random().toString(36).slice(2, 8).padEnd(6, '0')}`;
@@ -1810,6 +1892,7 @@ export class Orchestrator {
       skills: d.skills,
       budget: { ...DEFAULT_BUDGET },
       systemPrompt: d.systemPrompt,
+      ...(d.deptId ? { deptId: d.deptId } : {}),
     };
     this.agents.push(agent);
     this.runtime.set(id, { status: 'idle', since: this.clock.now() });
@@ -1836,9 +1919,33 @@ export class Orchestrator {
     const idx = this.agents.findIndex((a) => a.id === id);
     if (!def || idx < 0) throw new UserError('기본 에이전트만 처음 상태로 되돌릴 수 있어요.');
     this.assertNameFree(def.name, id);
-    this.agents[idx] = { ...def, avatar: { ...def.avatar }, skills: [...def.skills] };
+    this.agents[idx] = { ...def, avatar: { ...def.avatar }, skills: [...def.skills], deptId: this.agents[idx]!.deptId };
     this.persistAgents();
     await this.log.add({ actor: '교사', event: '에이전트 초기화', detail: def.name });
+  }
+
+  /* ───────── 부서 ───────── */
+
+  private assertDept(id: string): void {
+    if (!this.departments.some((d) => d.id === id)) throw new UserError('부서를 찾을 수 없어요.');
+  }
+
+  async saveDepartments(list: Department[]): Promise<Department[]> {
+    const r = DepartmentListSchema.safeParse(list);
+    if (!r.success) throw new UserError(r.error.issues[0]?.message ?? '부서 정보가 올바르지 않습니다.');
+    const next = r.data;
+    if (new Set(next.map((d) => d.id)).size !== next.length || new Set(next.map((d) => d.name)).size !== next.length) throw new UserError('같은 이름의 부서가 있어요. 다른 이름을 써 주세요.');
+    this.assertSafeText(...next.map((d) => d.name));
+    for (const d of this.departments) {
+      if (next.some((x) => x.id === d.id)) continue;
+      const who = this.activeAgents().filter((a) => departmentOf(a, this.departments) === d.id);
+      if (who.length) throw new UserError(`${d.name}에 ${who.map((a) => a.name).join(', ')}이(가) 있어요. 다른 부서로 옮긴 뒤 지워 주세요.`);
+    }
+    this.departments = next.map((d) => ({ ...d }));
+    this.enqueueWrite(() => this.storage.write('config/departments.json', JSON.stringify(this.departments, null, 2)));
+    this.bus.emit({ type: 'departments', departments: next });
+    await this.log.add({ actor: '교사', event: '부서 변경', detail: next.map((d) => d.name).join(', ') });
+    return next;
   }
 
   /* ───────── 학교 정보 카드 ───────── */
@@ -1920,6 +2027,7 @@ export class Orchestrator {
     }
     await this.log.add({ actor: '교사', event: '설정 변경', detail: Object.keys(p.data).join(', ') });
     this.bus.emit({ type: 'settings', settings: { ...this.settings } });
+    if (p.data.maxConcurrent !== undefined) this.queue.pump();
     if (p.data.dailyTokenBudget !== undefined) this.bus.emit({ type: 'usage', usage: this.usage.summary(this.settings.dailyTokenBudget) });
     return { ...this.settings };
   }
@@ -2018,6 +2126,7 @@ export class Orchestrator {
       platform: this.platform,
       version: this.version,
       agents: this.activeAgents().map((a) => ({ ...a, avatar: { ...a.avatar }, skills: [...a.skills] })),
+      departments: this.departments.map((d) => ({ ...d })),
       retired: this.retiredNames(),
       runtime: Object.fromEntries(this.runtime),
       tasks: [...this.tasks.values()].sort((a, b) => a.createdAt - b.createdAt).map((t) => this.presentTask(t)),

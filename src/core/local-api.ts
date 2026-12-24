@@ -47,6 +47,8 @@ export function createLocalApi(opts: LocalApiOptions): { api: StaffroomApi; orch
     cancelTask: async (id) => (await ready, orchestrator.cancelTask(id)),
     steerTask: async (id, text) => (await ready, orchestrator.steerTask(id, text)),
     holdTask: async (id, hold) => (await ready, orchestrator.holdTask(id, hold)),
+    arrangeTask: async (id, action) => (await ready, orchestrator.arrangeTask(id, action)),
+    saveDepartments: async (list) => (await ready, orchestrator.saveDepartments(list)),
     getTaskTrace: async (id) => (await ready, orchestrator.getTaskTrace(id)),
     listSkills: async () => (await ready, orchestrator.listSkills()),
     setSkillEnabled: async (id, on) => (await ready, orchestrator.setSkillEnabled(id, on)),

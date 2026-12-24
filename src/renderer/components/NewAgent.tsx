@@ -15,6 +15,8 @@ export function NewAgentModal() {
   const [prompt, setPrompt] = useState('');
   const [avatar, setAvatar] = useState<AvatarT>(randomAvatar);
   const [engine, setEngine] = useState<string>('');
+  const arg = useStore((s) => s.overlayArg);
+  const [dept, setDept] = useState(() => (snap?.departments.some((d) => d.id === arg) ? arg! : (snap?.departments[0]?.id ?? '')));
   const [tpl, setTpl] = useState<string | null>(null);
   const [tplKey, setTplKey] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -55,6 +57,7 @@ export function NewAgentModal() {
         systemPrompt: prompt.trim(),
         avatar,
         engine: engine === '' ? null : (engine as EngineId),
+        ...(dept && { deptId: dept }),
       });
       toast('ok', `${a.name}이(가) 교무실에 합류했어요!`);
       actions.setOverlay(null);
@@ -98,6 +101,16 @@ export function NewAgentModal() {
       <label className="field">
         <span>담당 영역 (쉼표로 구분, 8개까지)</span>
         <input className="input" value={skills} placeholder="예) 알림장, 학급 안내문, 상담 일지" onChange={(e) => setSkills(e.target.value)} />
+      </label>
+      <label className="field">
+        <span>소속 부서</span>
+        <select className="input" value={dept} onChange={(e) => setDept(e.target.value)}>
+          {snap.departments.map((d) => (
+            <option key={d.id} value={d.id}>
+              {d.name}
+            </option>
+          ))}
+        </select>
       </label>
       <label className="field">
         <span>사용할 AI 엔진</span>

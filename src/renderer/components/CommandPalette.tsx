@@ -14,6 +14,7 @@ interface Cmd {
 const NAV: { view: View; label: string; kw: string }[] = [
   { view: 'office', label: '사무실', kw: 'office 홈 작성 요청' },
   { view: 'board', label: '업무 보드', kw: 'board 칸반 진행' },
+  { view: 'ops', label: '운영 관제', kw: 'ops 현황 통계 대기 동시' },
   { view: 'school', label: '학교 (급식·시간표·로그인)', kw: 'school 나이스 neis 학교' },
   { view: 'log', label: '기록', kw: 'log 로그 활동' },
   { view: 'settings', label: '설정', kw: 'settings 엔진 연결' },
@@ -43,11 +44,11 @@ export function CommandPalette() {
       { id: 'sch', group: '학교', label: '학사일정 보기', keywords: '학사일정 일정 schedule 방학 시험', run: () => actions.openSchool('schedule') },
       { id: 'new-agent', group: '동작', label: '새 에이전트 만들기', keywords: '에이전트 추가 생성', run: () => actions.setOverlay('newAgent') },
       { id: 'usage', group: '동작', label: '토큰 사용량 보기', keywords: '토큰 사용량 한도 usage', run: () => actions.setOverlay('usage') },
-      { id: 'recipes', group: '동작', label: '업무 레시피 열기', keywords: '레시피 템플릿 빈칸', run: () => actions.setOverlay('recipes') },
+      { id: 'recipes', group: '동작', label: '작업 가이드 열기', keywords: '가이드 상황 레시피 템플릿 빈칸', run: () => actions.setOverlay('recipes') },
       { id: 'theme', group: '동작', label: theme === 'dark' ? '라이트 모드로 바꾸기' : '다크 모드로 바꾸기', keywords: '테마 다크 라이트 화면', run: () => { actions.setTheme(theme === 'dark' ? 'light' : 'dark'); actions.setOverlay(null); } },
     );
     for (const a of snap?.agents ?? []) out.push({ id: `ag-${a.id}`, group: '에이전트', label: `${a.name} · ${a.role}`, hint: '열기', keywords: a.skills.join(' '), run: () => { actions.setOverlay(null); actions.openAgent(a.id); } });
-    for (const r of RECIPES) out.push({ id: `rc-${r.id}`, group: '레시피', label: r.title, hint: r.blurb, keywords: r.template, run: () => actions.setOverlay('recipes', r.id) });
+    for (const r of RECIPES) out.push({ id: `rc-${r.id}`, group: '레시피', label: r.title, hint: r.situation, keywords: r.template, run: () => actions.setOverlay('recipes', r.id) });
     for (const t of [...(snap?.tasks ?? [])].reverse().slice(0, 8)) out.push({ id: `tk-${t.id}`, group: '최근 업무', label: t.title, keywords: t.type, run: () => { actions.setOverlay(null); actions.openTask(t.id); } });
     return out;
   }, [snap?.agents, snap?.tasks, theme]);

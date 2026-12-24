@@ -3,6 +3,7 @@
  * 파일에서 읽은 값, IPC로 들어온 값은 모두 이 스키마로 검증한 뒤 사용한다.
  */
 import { z } from 'zod';
+import type { Department } from './departments';
 
 /* ───────── 권한·민감도·엔진 ───────── */
 
@@ -49,6 +50,8 @@ export const AgentRoleSchema = z.string().trim().min(1, '한 줄 역할을 입�
 export const AgentPromptSchema = z.string().trim().min(10, '역할 지침을 10자 이상 적어 주세요.').max(2000, '역할 지침은 2000자 이하로 적어 주세요.');
 export const AgentSkillsSchema = z.array(z.string().trim().min(1).max(20)).max(8, '담당 영역은 8개까지 넣을 수 있어요.');
 
+const DeptIdSchema = z.string().regex(/^[a-z0-9-]{2,24}$/);
+
 export const AgentProfileSchema = z.object({
   id: z.string().regex(/^[a-z0-9-]{2,24}$/),
   name: AgentNameSchema,
@@ -63,6 +66,8 @@ export const AgentProfileSchema = z.object({
   budget: BudgetSchema,
   /** 교사가 고칠 수 있는 역할 지침. 안전 규칙은 실행할 때 항상 뒤에 덧붙는다. */
   systemPrompt: AgentPromptSchema,
+  /** 소속 부서 (없으면 기본 소속 — departmentOf) */
+  deptId: DeptIdSchema.optional(),
   /** 삭제된 에이전트 (지난 업무 기록을 위해 남겨 둔다) */
   archived: z.boolean().optional(),
 });
@@ -78,6 +83,7 @@ export const AgentPatchSchema = z
     avatar: AvatarSchema,
     engine: EngineIdSchema.nullable(),
     model: z.string().max(80),
+    deptId: DeptIdSchema,
   })
   .partial()
   .strict();
@@ -92,6 +98,7 @@ export const NewAgentInputSchema = z
     systemPrompt: AgentPromptSchema,
     avatar: AvatarSchema,
     engine: EngineIdSchema.nullable().default(null),
+    deptId: DeptIdSchema.optional(),
   })
   .strict();
 export type NewAgentInput = z.input<typeof NewAgentInputSchema>;
@@ -195,6 +202,10 @@ export const TaskSchema = z.object({
   /** 팀 분담: 이 업무를 나눠 맡은 동료 업무들 / 이 업무를 맡긴 상위 업무 */
   childIds: z.array(z.string()).max(4).optional(),
   parentId: z.string().optional(),
+  /** 대기줄에서 먼저 처리한다 */
+  urgent: z.boolean().optional(),
+  /** 대기줄 순서를 바꿨을 때의 순서값 (없으면 접수 시각) */
+  queueAt: z.number().optional(),
 });
 export type Task = z.infer<typeof TaskSchema>;
 
@@ -217,6 +228,14 @@ export const SubmitTaskInputSchema = z.object({
   team: z.boolean().optional(),
 });
 export type SubmitTaskInput = z.input<typeof SubmitTaskInputSchema>;
+
+/** 대기줄 정리: 급한 일 표시 · 순서 바꾸기 · 다른 직원에게 넘기기 */
+export const ArrangeActionSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('urgent'), on: z.boolean() }).strict(),
+  z.object({ kind: z.literal('move'), dir: z.enum(['up', 'down']) }).strict(),
+  z.object({ kind: z.literal('assign'), agentId: z.string().regex(/^[a-z0-9-]{2,24}$/) }).strict(),
+]);
+export type ArrangeAction = z.infer<typeof ArrangeActionSchema>;
 
 /* ───────── 승인·메시지·기록 ───────── */
 
@@ -280,6 +299,8 @@ export const SettingsSchema = z.object({
   ollamaUrl: z.string().url().max(200),
   /** 검수 반려 시 다시 작성하는 최대 횟수 */
   reviewRounds: z.number().int().min(0).max(3),
+  /** 앱 전체에서 동시에 돌리는 업무 수 */
+  maxConcurrent: z.number().int().min(1).max(6),
   /** 하루 토큰 한도 (0이면 한도 없음). 앱이 집계한 값 기준이며 실제 요금제 사용량과 다를 수 있다. */
   dailyTokenBudget: z.number().int().min(0).max(100_000_000),
   /** 규칙 점검을 통과한 초안을 검수 에이전트가 AI로 한 번 더 읽는다 (실제 엔진일 때만) */
@@ -306,6 +327,7 @@ export const DEFAULT_SETTINGS: Settings = {
   ollamaModel: 'qwen2.5:7b',
   ollamaUrl: 'http://127.0.0.1:11434',
   reviewRounds: 2,
+  maxConcurrent: 3,
   dailyTokenBudget: 300_000,
   aiReview: true,
   keepInTray: true,
@@ -410,6 +432,7 @@ export interface Snapshot {
   platform: 'web' | 'electron';
   version: string;
   agents: AgentProfile[];
+  departments: Department[];
   /** 삭제한 에이전트의 이름 (id → 이름). 지난 업무 기록 표시용 */
   retired: Record<string, string>;
   runtime: Record<string, AgentRuntime>;
@@ -437,6 +460,7 @@ export interface BriefingNote {
 export type StaffroomEvent =
   | { type: 'agent'; agentId: string; runtime: AgentRuntime }
   | { type: 'agents'; agents: AgentProfile[]; retired: Record<string, string> }
+  | { type: 'departments'; departments: Department[] }
   | { type: 'task'; task: Task }
   | { type: 'approval'; approval: Approval }
   | { type: 'message'; message: Message }

@@ -3,7 +3,8 @@
  * - Electron: preload가 IPC로 구현 (window.staffroom)
  * - 웹 데모: 같은 core를 페이지 안에서 직접 실행 (local-api)
  */
-import type { AgentPatch, AgentProfile, Briefing, LoginTarget, NewAgentInput, SchoolCard, Settings, SettingsPatch, Snapshot, StaffroomEvent, SubmitTaskInput, Task, TraceEntry } from './types';
+import type { Department } from './departments';
+import type { AgentPatch, AgentProfile, ArrangeAction, Briefing, LoginTarget, NewAgentInput, SchoolCard, Settings, SettingsPatch, Snapshot, StaffroomEvent, SubmitTaskInput, Task, TraceEntry } from './types';
 import type { DemoScenario } from './scenarios';
 import type { NeisApi } from './neis';
 import type { Skill, SkillInput } from './skills';
@@ -65,6 +66,8 @@ export interface StaffroomApi extends NeisApi {
   steerTask(taskId: string, text: string): Promise<void>;
   /** true: 지금 단계가 끝나면 멈춤 / false: 멈춘 업무 이어서 진행 */
   holdTask(taskId: string, hold: boolean): Promise<void>;
+  /** 대기줄 정리 (급한 일 · 순서 · 넘기기) */
+  arrangeTask(taskId: string, action: ArrangeAction): Promise<void>;
   /** 업무 진행 기록 (작업 화면) */
   getTaskTrace(taskId: string): Promise<TraceEntry[]>;
   /** 교무 스킬 (업무에 맞춰 작성 지침을 붙인다) */
@@ -84,6 +87,8 @@ export interface StaffroomApi extends NeisApi {
   createAgent(input: NewAgentInput): Promise<AgentProfile>;
   deleteAgent(id: string): Promise<void>;
   resetAgent(id: string): Promise<void>;
+  /** 부서 목록을 통째로 저장한다 (이름 바꾸기·추가·삭제·순서) */
+  saveDepartments(list: Department[]): Promise<Department[]>;
   setSchoolCard(card: SchoolCard): Promise<SchoolCard>;
   /** 업무 사이트 자동 로그인 (Windows 데스크톱 앱에서만 동작, 웹 데모는 안내만) */
   getLoginStatus(): Promise<LoginStatus>;
@@ -133,6 +138,7 @@ export const API_METHODS = [
   'cancelTask',
   'steerTask',
   'holdTask',
+  'arrangeTask',
   'getTaskTrace',
   'listSkills',
   'setSkillEnabled',
@@ -156,6 +162,7 @@ export const API_METHODS = [
   'createAgent',
   'deleteAgent',
   'resetAgent',
+  'saveDepartments',
   'setSchoolCard',
   'neisSearchSchools',
   'neisMeals',

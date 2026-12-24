@@ -8,16 +8,19 @@ import { Composer } from './components/Composer';
 import { LogView } from './components/LogView';
 import { NewAgentModal } from './components/NewAgent';
 import { OfficeView } from './components/OfficeView';
+import { OpsView } from './components/OpsView';
 import { RecipeGallery } from './components/Recipes';
 import { SchoolPanel } from './components/SchoolPanel';
 import { SettingsView } from './components/SettingsView';
 import { TaskPanel } from './components/TaskPanel';
+import { TodayPanel } from './components/Today';
 import { UsageGauge, UsageModal } from './components/Usage';
 import { actions, getState, useStore, type View } from './store';
 
 const TABS: { id: View; label: string }[] = [
   { id: 'office', label: '사무실' },
   { id: 'board', label: '업무 보드' },
+  { id: 'ops', label: '운영' },
   { id: 'school', label: '학교' },
   { id: 'log', label: '기록' },
   { id: 'settings', label: '설정' },
@@ -119,16 +122,19 @@ export function App() {
         {view === 'office' && (
           <div className="office-grid">
             <div className="col-main">
-              <OfficeView />
-              <Composer />
+              <OfficeView>
+                <Composer />
+              </OfficeView>
             </div>
             <aside className="col-side">
               <ApprovalList />
+              <TodayPanel />
               <Briefing />
             </aside>
           </div>
         )}
         {view === 'board' && <Board />}
+        {view === 'ops' && <OpsView />}
         {view === 'school' && <SchoolPanel />}
         {view === 'log' && <LogView />}
         {view === 'settings' && <SettingsView />}

@@ -549,3 +549,52 @@ details.rules pre { white-space: pre-wrap; overflow-wrap: anywhere; font-family:
 .team-kids { list-style: none; padding: 0; margin: 4px 0; display: grid; gap: 4px; }
 .checks { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 8px; }
 .checks .row { gap: 10px; }
+
+/* ── 부서 막대·부서별 명단 ── */
+.dept-bar { display: flex; gap: 6px; flex-wrap: wrap; }
+.dept-bar .chip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 13px; background: var(--surface); }
+.dept-bar .chip.on { background: var(--brand); }
+.stage { max-height: 74vh; }
+.dept-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; align-items: start; }
+.dept-group { display: grid; gap: 6px; min-width: 0; }
+.dept-group h3 { font-size: 13px; display: flex; align-items: center; gap: 6px; }
+.dept-group h3 i { width: 10px; height: 10px; border-radius: 3px; }
+.dept-group .roster { grid-template-columns: minmax(0, 1fr); }
+.dept-empty { border: 1px dashed var(--line); border-radius: 12px; background: transparent; color: var(--ink-2); padding: 12px; font-size: 13px; font-weight: 600; }
+.dept-empty:hover:not(:disabled) { background: var(--surface-2); }
+.new-agent-btn { justify-self: start; }
+.load-badges { display: inline-flex; gap: 3px; }
+.load-badges i { font-style: normal; font-size: 12px; font-weight: 700; padding: 1px 6px; border-radius: 6px; white-space: nowrap; background: var(--surface-2); color: var(--ink-2); }
+.load-badges .doing { background: var(--info-bg); color: var(--ok); }
+.load-badges .check { background: var(--err-bg); color: var(--err); }
+
+/* ── 오늘의 작업·운영 ── */
+.today-sum { font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.today-list { list-style: none; margin: 4px 0 0; padding: 0; display: grid; }
+.today-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; align-items: center; padding: 7px 0; border-top: 1px solid var(--line); }
+.today-list li:first-child { border-top: 0; }
+.today-title { border: 0; background: none; padding: 0; text-align: left; font: inherit; font-size: 14px; font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+button.today-title:hover { text-decoration: underline; }
+.today-who { font-size: 12px; color: var(--ink-2); white-space: nowrap; }
+.today-list.check .today-who { color: var(--err); font-weight: 700; }
+.urgent-tag { font-size: 11px; font-weight: 800; background: var(--err); color: var(--surface); border-radius: 5px; padding: 1px 5px; margin-right: 6px; }
+.queue-tools { grid-column: 1 / -1; display: flex; gap: 4px; align-items: center; }
+.queue-tools .btn { padding: 3px 9px; font-size: 12px; }
+.queue-tools .btn.on { background: var(--err-bg); color: var(--err); border-color: var(--err); }
+.queue-tools .input { width: auto; min-width: 0; padding: 3px 8px; font-size: 12px; margin-left: auto; }
+.ops { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 14px; align-items: start; }
+.ops > .panel:first-child { grid-column: 1 / -1; }
+.ops-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 14px 20px; }
+.ops-stat { display: grid; align-content: start; }
+.ops-stat span { font-size: 13px; color: var(--ink-2); }
+.ops-stat strong { font-size: 24px; font-variant-numeric: tabular-nums; }
+.ops-stat small { font-size: 12px; color: var(--ink-2); }
+.ops-limit { max-width: 420px; }
+.table-scroll { overflow-x: auto; }
+.table-scroll td, .table-scroll th { white-space: nowrap; }
+.dept-edit { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.dept-edit li { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.dept-edit .input { flex: 1 1 140px; min-width: 0; }
+.dept-who { flex: 1 1 110px; }
+.office-composer { min-width: 0; }
+.office.narrow .office-composer { order: -1; }

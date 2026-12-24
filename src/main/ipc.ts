@@ -12,7 +12,8 @@ import { YMD } from '../core/neis';
 import { SkillInputSchema } from '../core/skills';
 import { TriggerInputSchema } from '../core/triggers';
 import { LoginConfigSchema } from '../core/site-login';
-import { AgentPatchSchema, NewAgentInputSchema, SchoolCardSchema, SettingsPatchSchema, SubmitTaskInputSchema } from '../core/types';
+import { DepartmentListSchema } from '../core/departments';
+import { AgentPatchSchema, ArrangeActionSchema, NewAgentInputSchema, SchoolCardSchema, SettingsPatchSchema, SubmitTaskInputSchema } from '../core/types';
 
 const Id = z.string().min(1).max(80);
 const OutputPath = z.string().min(1).max(400);
@@ -27,6 +28,7 @@ export const ARG_SCHEMAS: Record<ApiMethod, z.ZodTuple<[z.ZodTypeAny, ...z.ZodTy
   cancelTask: z.tuple([Id]),
   steerTask: z.tuple([Id, z.string().max(1000)]),
   holdTask: z.tuple([Id, z.boolean()]),
+  arrangeTask: z.tuple([Id, ArrangeActionSchema]),
   getTaskTrace: z.tuple([Id]),
   listSkills: z.tuple([]),
   setSkillEnabled: z.tuple([Id, z.boolean()]),
@@ -50,6 +52,7 @@ export const ARG_SCHEMAS: Record<ApiMethod, z.ZodTuple<[z.ZodTypeAny, ...z.ZodTy
   createAgent: z.tuple([NewAgentInputSchema]),
   deleteAgent: z.tuple([Id]),
   resetAgent: z.tuple([Id]),
+  saveDepartments: z.tuple([DepartmentListSchema]),
   setSchoolCard: z.tuple([SchoolCardSchema]),
   neisSearchSchools: z.tuple([z.object({ officeCode: z.string().regex(/^[A-Z]\d{2}$/).optional(), name: z.string().trim().min(1).max(30) }).strict()]),
   neisMeals: z.tuple([DateRange]),

@@ -4,7 +4,8 @@
  */
 import { Container, Graphics, Text } from 'pixi.js';
 import type { AgentProfile, AgentStatus } from '@core/types';
-import { FONT, PANTRY_ENTRY, CORRIDOR_Y, hex, shade, type Palette, type Seat } from './layout';
+import type { AgentLoad } from '@core/workload';
+import { FONT, hex, shade, type Palette, type Seat } from './layout';
 
 const SPEED = 78;
 type Pt = { x: number; y: number };
@@ -42,6 +43,11 @@ export class Person {
   private icon = new Graphics();
   private bangText: Text;
   private approveText: Text;
+  /** 진행·대기·확인 건수 */
+  private counts = new Container();
+  private countsKey = '';
+  private countsW = 0;
+  private checks = 0;
   private bubble = new Container();
   private bubbleBg = new Graphics();
   private bubbleText: Text;
@@ -79,7 +85,7 @@ export class Person {
     this.bubble.addChild(this.bubbleBg, this.bubbleText);
     this.bubble.visible = false;
 
-    this.overlay.addChild(this.pill, this.icon, this.bangText, this.approveText, this.bubble);
+    this.overlay.addChild(this.pill, this.icon, this.bangText, this.approveText, this.counts, this.bubble);
     this.root.addChild(this.upper);
     this.build();
     this.layoutPill();
@@ -105,6 +111,49 @@ export class Person {
       this.layoutPill();
     }
     if (changed) this.build();
+  }
+
+  /** 자리를 옮긴다 (부서 이동·방 배치 변경) */
+  setSeat(seat: Seat): void {
+    const same = seat.seat.x === this.seat.seat.x && seat.seat.y === this.seat.seat.y && seat.corridorY === this.seat.corridorY;
+    this.seat = seat;
+    if (same) return;
+    this.path = [];
+    this.pantrySpot = -1;
+    this.lingerUntil = 0;
+    this.seated = true;
+    this.x = seat.seat.x;
+    this.y = seat.seat.y;
+    this.place();
+  }
+
+  /** 머리 위 건수 — 0인 것은 보이지 않는다 */
+  setLoad(load: AgentLoad | undefined): void {
+    const items: [string, number, number][] = [
+      ['진행', load?.doing ?? 0, 0x2f7d4e],
+      ['대기', load?.waiting ?? 0, 0x6d6250],
+      ['확인', load?.check ?? 0, 0xb4412f],
+    ];
+    const shown = items.filter(([, n]) => n > 0);
+    this.checks = load?.check ?? 0;
+    const key = shown.map(([k, n]) => `${k}${n}`).join();
+    if (key === this.countsKey) return;
+    this.countsKey = key;
+    for (const c of [...this.counts.children]) c.destroy({ children: true });
+    this.counts.removeChildren();
+    let x = 0;
+    for (const [label, n, color] of shown) {
+      const t = new Text({ text: `${label} ${n}`, style: { fontFamily: FONT, fontSize: 14, fontWeight: '800', fill: 0xffffff } });
+      t.resolution = 3;
+      const w = t.width + 14;
+      const g = new Graphics().roundRect(x, -11, w, 22, 6).fill(color).stroke({ width: 1.5, color: 0xffffff, alpha: 0.85 });
+      t.anchor.set(0, 0.5);
+      t.position.set(x + 7, 0);
+      this.counts.addChild(g, t);
+      x += w + 4;
+    }
+    this.countsW = Math.max(0, x - 4);
+    this.counts.pivot.set(this.countsW / 2, 0);
   }
 
   private layoutPill(): void {
@@ -248,8 +297,8 @@ export class Person {
     const s = this.seat;
     this.path = [
       { x: s.sideX, y: s.seat.y },
-      { x: s.sideX, y: CORRIDOR_Y },
-      { x: PANTRY_ENTRY.x, y: CORRIDOR_Y },
+      { x: s.sideX, y: s.corridorY },
+      { x: s.loungeX, y: s.corridorY },
       { x: spot.x, y: spot.y },
     ];
     this.seated = false;
@@ -263,13 +312,15 @@ export class Person {
     // 자리에서 나가 있지 않다면(이미 앉아 있음) 아무것도 하지 않는다
     if (this.seated && this.path.length === 0) return;
     this.path = [
-      { x: PANTRY_ENTRY.x, y: CORRIDOR_Y },
-      { x: s.sideX, y: CORRIDOR_Y },
+      { x: s.loungeX, y: s.corridorY },
+      { x: s.sideX, y: s.corridorY },
       { x: s.sideX, y: s.seat.y },
       { x: s.seat.x, y: s.seat.y },
     ];
     // 이미 통로 위에 있으면 앞쪽 경유지를 건너뛴다
-    if (Math.abs(this.y - CORRIDOR_Y) < 4 && this.x < PANTRY_ENTRY.x) this.path.shift();
+    if (Math.abs(this.y - s.corridorY) < 4 && this.x < s.loungeX) this.path.shift();
+    // 아직 방 안이면 옆 통로로 바로 돌아간다
+    else if (this.x < s.loungeX && this.y < s.corridorY) this.path.splice(0, 2);
     this.seated = false;
     this.pantrySpot = -1;
     this.lingerUntil = 0;
@@ -359,8 +410,12 @@ export class Person {
 
     // 오버레이(이름표·말풍선·상태 아이콘)
     this.overlay.position.set(this.x, this.y);
+    // 앉아 있을 때 이름은 책상 이름표(scene의 plate)에 있다
+    this.pill.visible = !this.seated && Math.hypot(this.x - this.seat.seat.x, this.y - this.seat.seat.y) > 70;
     this.pill.position.set(0, 26);
     const headY = -90 - bob;
+    const hasCounts = this.countsKey !== '';
+    this.counts.position.set(0, -92);
     if (this.bubbleVisible) {
       const left = this.bubbleUntil - t;
       if (left <= 0) {
@@ -368,9 +423,9 @@ export class Person {
         this.bubbleVisible = false;
       } else this.bubble.alpha = Math.min(1, left / 0.35);
     }
-    this.bubble.position.set(0, headY);
+    this.bubble.position.set(0, headY - (hasCounts ? 18 : 0));
 
-    const showIcon = !this.bubbleVisible;
+    const showIcon = !this.bubbleVisible && !hasCounts;
     this.icon.clear();
     this.bangText.visible = false;
     this.approveText.visible = false;
@@ -393,6 +448,11 @@ export class Person {
         this.icon.moveTo(-5, headY).lineTo(-1.5, headY + 4).lineTo(5.5, headY - 4).stroke({ width: 2.4, color: 0xffffff, cap: 'round', join: 'round' });
       }
     }
+  }
+
+  /** 머리 위 건수 표시를 눌렀는지 (확인할 일이 있을 때만) */
+  hitCheck(wx: number, wy: number): boolean {
+    return this.checks > 0 && Math.abs(wx - this.x) < this.countsW / 2 + 4 && Math.abs(wy - (this.y - 92)) < 14;
   }
 
   /** 화면 좌표(월드)가 이 캐릭터 위인지 */

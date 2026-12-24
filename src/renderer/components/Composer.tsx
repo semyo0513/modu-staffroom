@@ -109,8 +109,8 @@ export function Composer() {
             {s.label}
           </button>
         ))}
-        <button type="button" className="chip accent" onClick={() => actions.setOverlay('recipes')} title="빈칸만 채우면 되는 업무 문장 모음">
-          📋 업무 레시피
+        <button type="button" className="chip accent" onClick={() => actions.setOverlay('recipes')} title="상황을 고르면 맡길 직원과 요청문을 준비해 드려요">
+          📋 작업 가이드
         </button>
       </div>
       <label className="sr-only" htmlFor="task-text">
