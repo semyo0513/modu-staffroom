@@ -16,6 +16,7 @@ const NAV: { view: View; label: string; kw: string }[] = [
   { view: 'board', label: '업무 보드', kw: 'board 칸반 진행' },
   { view: 'ops', label: '운영 관제', kw: 'ops 현황 통계 대기 동시' },
   { view: 'school', label: '학교 (급식·시간표·로그인)', kw: 'school 나이스 neis 학교' },
+  { view: 'tools', label: '도구 (복무·출결·복붙·PDF)', kw: 'tools 도구' },
   { view: 'log', label: '기록', kw: 'log 로그 활동' },
   { view: 'settings', label: '설정', kw: 'settings 엔진 연결' },
 ];
@@ -42,6 +43,10 @@ export function CommandPalette() {
       { id: 'meal', group: '학교', label: '학교 급식 보기', keywords: '급식 식단 점심 meal', run: () => actions.openSchool('meal') },
       { id: 'tt', group: '학교', label: '학급 시간표 보기', keywords: '시간표 timetable', run: () => actions.openSchool('timetable') },
       { id: 'sch', group: '학교', label: '학사일정 보기', keywords: '학사일정 일정 schedule 방학 시험', run: () => actions.openSchool('schedule') },
+      { id: 'tool-leave', group: '도구', label: '복무 상신', keywords: '복무 조퇴 외출 연가 병가 지각 근무상황 나이스', run: () => actions.openTool('leave') },
+      { id: 'tool-attend', group: '도구', label: '학생 출결 입력', keywords: '출결 결석 지각 조퇴 결과 나이스', run: () => actions.openTool('attend') },
+      { id: 'tool-paste', group: '도구', label: '모두의 복붙', keywords: '복사 붙여넣기 탭 엑셀 tab', run: () => actions.openTool('paste') },
+      { id: 'tool-pdf', group: '도구', label: 'PDF 도구', keywords: 'pdf 합치기 나누기 줄이기 압축 이미지 변환', run: () => actions.openTool('pdf') },
       { id: 'new-agent', group: '동작', label: '새 에이전트 만들기', keywords: '에이전트 추가 생성', run: () => actions.setOverlay('newAgent') },
       { id: 'usage', group: '동작', label: '토큰 사용량 보기', keywords: '토큰 사용량 한도 usage', run: () => actions.setOverlay('usage') },
       { id: 'recipes', group: '동작', label: '작업 가이드 열기', keywords: '가이드 상황 레시피 템플릿 빈칸', run: () => actions.setOverlay('recipes') },

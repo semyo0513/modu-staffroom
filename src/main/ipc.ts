@@ -13,6 +13,8 @@ import { SkillInputSchema } from '../core/skills';
 import { TriggerInputSchema } from '../core/triggers';
 import { LoginConfigSchema } from '../core/site-login';
 import { DepartmentListSchema } from '../core/departments';
+import { AttendInputSchema, LeaveInputSchema } from '../core/neis-work';
+import { TabPasteConfigSchema } from '../core/tab-paste';
 import { AgentPatchSchema, ArrangeActionSchema, NewAgentInputSchema, SchoolCardSchema, SettingsPatchSchema, SubmitTaskInputSchema } from '../core/types';
 
 const Id = z.string().min(1).max(80);
@@ -69,6 +71,16 @@ export const ARG_SCHEMAS: Record<ApiMethod, z.ZodTuple<[z.ZodTypeAny, ...z.ZodTy
   pickWorkspace: z.tuple([]),
   setSecret: z.tuple([Secret, z.string().max(400)]),
   hasSecret: z.tuple([Secret]),
+  neisWorkStatus: z.tuple([]),
+  neisLeaveFill: z.tuple([LeaveInputSchema]),
+  neisLeaveRequest: z.tuple([z.string().uuid()]),
+  neisLeaveSubmit: z.tuple([z.string().uuid(), z.string().min(1).max(100)]),
+  neisLeaveCancel: z.tuple([]),
+  neisAttendCheck: z.tuple([AttendInputSchema]),
+  neisAttendSave: z.tuple([z.string().uuid()]),
+  tabPasteOn: z.tuple([TabPasteConfigSchema]),
+  tabPasteOff: z.tuple([]),
+  tabPasteStatus: z.tuple([]),
   getClaudeAccount: z.tuple([]),
   startClaudeLogin: z.tuple([]),
   sendClaudeLoginCode: z.tuple([z.string().trim().regex(/^[A-Za-z0-9#._~-]{8,400}$/, '로그인 코드 형식이 올바르지 않아요. 브라우저에 나온 코드를 그대로 붙여 넣어 주세요.')]),

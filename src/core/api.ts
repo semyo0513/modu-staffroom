@@ -10,6 +10,8 @@ import type { NeisApi } from './neis';
 import type { Skill, SkillInput } from './skills';
 import type { TriggerInput, TriggerView } from './triggers';
 import type { LoginConfig, LoginOutcome, LoginStatus } from './site-login';
+import type { AttendCheck, AttendInput, LeaveInput, LeaveState, NeisWorkStatus } from './neis-work';
+import type { TabPasteConfig, TabPasteStatus } from './tab-paste';
 
 /** 암호화해 보관하는 값의 이름 */
 export type SecretName = 'gemini' | 'neisKey' | 'certPassword' | 'telegramToken';
@@ -119,6 +121,23 @@ export interface StaffroomApi extends NeisApi {
   testTelegram?(): Promise<void>;
   /** 한글 보안 승인 모듈을 골라 등록한다 (확인 창을 거친다) */
   setupHwpModule?(): Promise<HwpStatus>;
+  /** 나이스 입력 — 선생님이 도구 화면에서 단추를 눌렀을 때만. 에이전트는 부르지 못한다 */
+  neisWorkStatus?(): Promise<NeisWorkStatus>;
+  /** 복무 1단계: 신청 창에 채우기 */
+  neisLeaveFill?(input: LeaveInput): Promise<LeaveState>;
+  /** 복무 2단계: 승인요청을 누르고 결재선 목록을 읽는다 */
+  neisLeaveRequest?(token: string): Promise<LeaveState>;
+  /** 복무 3단계: 고른 결재선으로 상신 */
+  neisLeaveSubmit?(token: string, lineName: string): Promise<LeaveState>;
+  neisLeaveCancel?(): Promise<LeaveState>;
+  /** 출결 1단계: 나이스 화면과 대조 (읽기만) */
+  neisAttendCheck?(input: AttendInput): Promise<AttendCheck>;
+  /** 출결 2단계: 대조한 내용을 저장하고 다시 조회 */
+  neisAttendSave?(token: string): Promise<{ message: string; verified: boolean }>;
+  /** 모두의 복붙 켜기·끄기·상태 */
+  tabPasteOn?(config: TabPasteConfig): Promise<TabPasteStatus>;
+  tabPasteOff?(): Promise<TabPasteStatus>;
+  tabPasteStatus?(): Promise<TabPasteStatus>;
   /** Claude 계정 연결 — 브라우저에서 claude.ai 로그인 (Claude Code 공식 로그인 절차) */
   getClaudeAccount?(): Promise<ClaudeAccount>;
   startClaudeLogin?(): Promise<ClaudeAccount>;
@@ -179,6 +198,16 @@ export const API_METHODS = [
   'pickWorkspace',
   'setSecret',
   'hasSecret',
+  'neisWorkStatus',
+  'neisLeaveFill',
+  'neisLeaveRequest',
+  'neisLeaveSubmit',
+  'neisLeaveCancel',
+  'neisAttendCheck',
+  'neisAttendSave',
+  'tabPasteOn',
+  'tabPasteOff',
+  'tabPasteStatus',
   'getClaudeAccount',
   'startClaudeLogin',
   'sendClaudeLoginCode',

@@ -4,7 +4,7 @@
  * 보안 원칙: contextIsolation + sandbox, Node 통합 끔, 외부 이동·새 창·권한 요청 전부 거부,
  * IPC는 허용 목록 + 인자 검증 + 발신자 확인.
  */
-import { app, BrowserWindow, dialog, ipcMain, Menu, net, Notification, safeStorage, session, shell, Tray } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, nativeImage, net, Notification, safeStorage, session, shell, Tray } from 'electron';
 import { promises as fs } from 'node:fs';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -23,7 +23,13 @@ import { FsStorage } from './fs-storage';
 import { dispatch, type Handlers } from './ipc';
 import { LoginService, defaultAgentState, defaultCertNames } from './login-service';
 import { SiteWindow } from './site-driver';
-import { ChromeHost, ChromeSession, findChromium } from './chrome-driver';
+import { ChromeHost, ChromeSession, findChromium, findNeisPage } from './chrome-driver';
+import { NeisWork } from './neis-work';
+import { TabPaste, startKeySender } from './tab-paste';
+import tray16 from './assets/tray-16.png';
+import tray20 from './assets/tray-20.png';
+import tray24 from './assets/tray-24.png';
+import tray32 from './assets/tray-32.png';
 import { SafeStorageCipher, SecretStore, type SecretName } from './secrets';
 import { convertDocxToHwp, hwpAvailable, hwpModuleRegistered, registerHwpModule } from './hwp-export';
 import { markdownToDocx } from '../core/docx';
@@ -40,6 +46,7 @@ let orchestrator: Orchestrator | null = null;
 let quitting = false;
 let loginService: LoginService | null = null;
 let chromeHost: ChromeHost | null = null;
+let tabPaste: TabPaste | null = null;
 let tray: Tray | null = null;
 let trayHintShown = false;
 
@@ -170,7 +177,47 @@ async function boot(): Promise<void> {
   await login.load();
   loginService = login;
 
+  // 나이스 입력(복무·출결) — 선생님이 도구 화면에서 누를 때만. 이미 로그인된 업무용 크롬에서만 움직인다
+  const neisWork = new NeisWork({
+    findPage: async () => (host ? findNeisPage(host) : null),
+    log: (event, detail) => void orch.noteTool(event, detail).catch(() => undefined),
+  });
+  // 모두의 복붙 — 켜기 전에는 단축키도 도우미 프로그램도 없다
+  const paste = new TabPaste({
+    platform: process.platform,
+    shortcuts: { register: (k, cb) => globalShortcut.register(k, cb), unregister: (k) => globalShortcut.unregister(k) },
+    clipboard: {
+      read: () => clipboard.readText(),
+      write: (t) => clipboard.writeText(t),
+      keep: () => {
+        const [text, html, rtf] = [clipboard.readText(), clipboard.readHTML(), clipboard.readRTF()];
+        return () => clipboard.write({ text, ...(html ? { html } : {}), ...(rtf ? { rtf } : {}) });
+      },
+    },
+    startSender: () => startKeySender(),
+    emit: (status) => {
+      orch.events.emit({ type: 'tabPaste', status });
+      // 선생님은 다른 프로그램을 보고 있으므로, 멈췄을 때만 알림으로 알린다 (자료 내용은 넣지 않는다)
+      if ((status.state === 'error' || status.state === 'stopped') && status.on && !win?.isFocused() && Notification.isSupported()) new Notification({ title: '모두의 복붙', body: status.message, silent: true }).show();
+    },
+  });
+  tabPaste = paste;
+
   const handlers: Partial<Handlers> = {
+    neisWorkStatus: async () => {
+      const reason = !host ? '나이스 입력은 크롬(또는 엣지)이 있는 Windows PC에서만 쓸 수 있어요.' : '';
+      const connected = !reason && (await neisWork.connected());
+      return { available: !reason, connected, message: reason || (connected ? '나이스에 연결됐어요.' : "'학교' 화면에서 나이스를 열어 로그인해 주세요."), leave: neisWork.leaveState() };
+    },
+    neisLeaveFill: (input: never) => neisWork.leaveFill(input),
+    neisLeaveRequest: (token: string) => neisWork.leaveRequest(token),
+    neisLeaveSubmit: (token: string, line: string) => neisWork.leaveSubmit(token, line),
+    neisLeaveCancel: () => neisWork.leaveCancel(),
+    neisAttendCheck: (input: never) => neisWork.attendCheck(input),
+    neisAttendSave: (token: string) => neisWork.attendSave(token),
+    tabPasteOn: (config: never) => paste.on(config),
+    tabPasteOff: async () => paste.off(),
+    tabPasteStatus: async () => paste.get(),
     getSnapshot: () => orch.getSnapshot(),
     submitTask: (input: never) => orch.submitTask(input),
     decideApproval: (id: string, d: 'approved' | 'rejected', note?: string) => orch.decideApproval(id, d, note),
@@ -430,10 +477,12 @@ function showWindow(): void {
   }
 }
 
-async function createTray(): Promise<void> {
+function createTray(): void {
   if (tray) return;
   try {
-    const icon = await app.getFileIcon(process.execPath, { size: 'small' });
+    // 화면 배율(100~200%)마다 또렷하게 보이도록 크기별 그림을 함께 넣는다
+    const icon = nativeImage.createEmpty();
+    for (const [scaleFactor, dataURL] of [[1, tray16], [1.25, tray20], [1.5, tray24], [2, tray32]] as const) icon.addRepresentation({ scaleFactor, dataURL });
     tray = new Tray(icon);
   } catch {
     return;
@@ -507,7 +556,7 @@ app.whenReady().then(async () => {
     return;
   }
   createWindow();
-  await createTray();
+  createTray();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
@@ -522,6 +571,7 @@ app.on('before-quit', (e) => {
   quitting = true;
   const o = orchestrator;
   o.dispose();
+  tabPaste?.off();
   loginService?.closeAll();
   chromeHost?.detach(); // 크롬 창은 열어 둔다 — 작업 중인 문서를 잃지 않게
   tray?.destroy();

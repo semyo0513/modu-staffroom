@@ -5,11 +5,14 @@ import { useSyncExternalStore } from 'react';
 import type { StaffroomApi } from '@core/api';
 import type { DemoScenario } from '@core/scenarios';
 import type { LoginProgress, LoginTarget, Snapshot, StaffroomEvent, TraceEntry } from '@core/types';
+import { TAB_PASTE_OFF, type TabPasteStatus } from '@core/tab-paste';
 import { Emitter, errMsg } from '@core/util';
 
-export type View = 'office' | 'board' | 'ops' | 'school' | 'log' | 'settings';
+export type View = 'office' | 'board' | 'ops' | 'school' | 'tools' | 'log' | 'settings';
 /** 위에 겹쳐 뜨는 화면 (한 번에 하나) */
 export type SchoolSub = 'meal' | 'timetable' | 'schedule';
+/** 도구 탭에서 고른 도구 */
+export type ToolId = 'leave' | 'attend' | 'paste' | 'pdf';
 export type Overlay = null | 'usage' | 'palette' | 'recipes' | 'newAgent';
 export type Theme = 'light' | 'dark';
 export interface Toast {
@@ -33,6 +36,9 @@ export interface UiState {
   overlayArg: string | null;
   /** 학교 탭에서 보고 있는 정보 */
   schoolSub: SchoolSub;
+  tool: ToolId;
+  /** 모두의 복붙 상태 (데스크톱 앱) */
+  tabPaste: TabPasteStatus;
   /** 업무 사이트 자동 로그인 진행 상황 (사이트별 마지막 메시지) */
   login: Partial<Record<LoginTarget, LoginProgress>>;
   /** 레시피·명령창에서 작성창으로 넘기는 초안. nonce가 바뀔 때마다 작성창이 받아 간다 */
@@ -69,6 +75,8 @@ let state: UiState = {
   overlay: null,
   overlayArg: null,
   schoolSub: 'meal',
+  tool: 'leave',
+  tabPaste: TAB_PASTE_OFF,
   login: {},
   draft: { text: '', agentId: null, nonce: 0 },
   traces: {},
@@ -157,6 +165,7 @@ export async function init(a: StaffroomApi): Promise<void> {
   try {
     a.onEvent((e) => {
       if (e.type === 'login') set({ login: { ...state.login, [e.progress.target]: e.progress } });
+      if (e.type === 'tabPaste') return set({ tabPaste: e.status });
       if (e.type === 'notify') toast(e.level === 'warn' ? 'warn' : 'ok', `${e.title} · ${e.body.split('\n')[0]}`);
       if (e.type === 'trace') set({ traces: { ...state.traces, [e.taskId]: appendTrace(state.traces[e.taskId] ?? [], e.entry) } });
       if (state.snap) set({ snap: reduce(state.snap, e) });
@@ -190,6 +199,7 @@ export const actions = {
   /** 업무 창을 열 때 저장된 진행 기록 전체로 바꾼다 */
   setTrace: (taskId: string, list: TraceEntry[]) => set({ traces: { ...state.traces, [taskId]: list } }),
   openSchool: (schoolSub: SchoolSub) => set({ view: 'school', schoolSub, overlay: null, overlayArg: null }),
+  openTool: (tool: ToolId) => set({ view: 'tools', tool, overlay: null, overlayArg: null }),
   setOverlay: (overlay: Overlay, arg: string | null = null) => set({ overlay, overlayArg: arg }),
   /** 작성창에 요청문(과 담당 에이전트)을 채워 넣고 사무실 화면으로 보낸다 */
   setDraft(text: string, agentId: string | null = null) {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+import { Suspense, lazy, useEffect, useMemo } from 'react';
 import { AgentPanel } from './components/AgentPanel';
 import { ApprovalList } from './components/Approvals';
 import { Board } from './components/Board';
@@ -16,12 +16,17 @@ import { TaskPanel } from './components/TaskPanel';
 import { TodayPanel } from './components/Today';
 import { UsageGauge, UsageModal } from './components/Usage';
 import { actions, getState, useStore, type View } from './store';
+import logo from './assets/logo.png';
+
+// 도구 화면은 처음 눌렀을 때 불러온다 — 앱 시작을 늦추지 않는다
+const ToolsView = lazy(() => import('./tools/ToolsView'));
 
 const TABS: { id: View; label: string }[] = [
   { id: 'office', label: '사무실' },
   { id: 'board', label: '업무 보드' },
   { id: 'ops', label: '운영' },
   { id: 'school', label: '학교' },
+  { id: 'tools', label: '도구' },
   { id: 'log', label: '기록' },
   { id: 'settings', label: '설정' },
 ];
@@ -72,9 +77,7 @@ export function App() {
     <div className="app">
       <header className="top">
         <div className="brand">
-          <span className="brand-badge" aria-hidden="true">
-            창
-          </span>
+          <img className="brand-badge" src={logo} alt="" width={46} height={46} />
           <div>
             <h1>모두의 교무실</h1>
             <p>학교 업무 에이전트 · 창순기획</p>
@@ -136,6 +139,11 @@ export function App() {
         {view === 'board' && <Board />}
         {view === 'ops' && <OpsView />}
         {view === 'school' && <SchoolPanel />}
+        {view === 'tools' && (
+          <Suspense fallback={<p className="muted" role="status">도구를 여는 중…</p>}>
+            <ToolsView />
+          </Suspense>
+        )}
         {view === 'log' && <LogView />}
         {view === 'settings' && <SettingsView />}
       </main>

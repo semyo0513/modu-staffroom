@@ -436,6 +436,11 @@ export class Orchestrator {
     }
   }
 
+  /** 도구(복무·출결) 사용 기록. 건수와 결과만 적는다 */
+  async noteTool(event: string, detail: string): Promise<void> {
+    await this.log.add({ actor: '교사', event, detail });
+  }
+
   dispose(): void {
     this.stopScheduler();
     for (const t of this.timers) clearTimeout(t);

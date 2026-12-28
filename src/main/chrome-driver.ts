@@ -15,10 +15,11 @@
 import { spawn } from 'node:child_process';
 import { existsSync, promises as fs } from 'node:fs';
 import { join } from 'node:path';
-import puppeteer, { type Browser, type Dialog, type Page, type Target } from 'puppeteer-core';
+import type { Browser, Dialog, Page, Target } from 'puppeteer-core';
 import { hostOf, isAllowedSiteUrl, type Query } from '../core/site-login';
 import { UserError } from '../core/util';
 import type { SiteSession } from './login-service';
+import type { NeisPage } from './neis-work';
 import { FIND_SCRIPT, TAKEOVER, TAKEOVER2 } from './site-scripts';
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -65,6 +66,8 @@ export class ChromeHost {
     const ws = text ? parseDevToolsActivePort(text) : null;
     if (!ws) return null;
     try {
+      // 크롬 연결 부품은 무거워서 업무 사이트를 처음 열 때 불러온다 (앱 시작을 늦추지 않는다)
+      const { default: puppeteer } = await import('puppeteer-core');
       return await puppeteer.connect({ browserWSEndpoint: ws, defaultViewport: null, protocolTimeout: 60_000 });
     } catch {
       return null;
@@ -103,6 +106,20 @@ export class ChromeHost {
       this.connecting = null;
     });
     return this.connecting;
+  }
+
+  /** 이미 떠 있는 업무용 크롬에만 붙는다. 없으면 새로 띄우지 않고 null */
+  async peek(): Promise<Browser | null> {
+    if (this.browser?.connected) return this.browser;
+    if (this.connecting) return this.connecting.catch(() => null);
+    const b = await this.tryConnect();
+    if (b) {
+      b.on('disconnected', () => {
+        if (this.browser === b) this.browser = null;
+      });
+      this.browser = b;
+    }
+    return b;
   }
 
   /** 앱을 끌 때 — 연결만 끊고 크롬은 열어 둔다 */
@@ -343,4 +360,21 @@ export class ChromeSession implements SiteSession {
     this.dialogs = [];
     return d;
   }
+}
+
+/** 나이스 화면 앱을 id로 찾는 도우미. 모든 조작 문장 앞에 붙는다 */
+const FIND_APP = 'const A=id=>cpr.core.Platform.INSTANCE.getAllRunningAppInstances().filter(a=>a.app.id==id).pop();';
+
+/** 업무용 크롬에서 로그인된 나이스 탭을 찾는다. 새 창을 열거나 로그인하지 않는다 */
+export async function findNeisPage(host: ChromeHost): Promise<NeisPage | null> {
+  const b = await host.peek();
+  if (!b) return null;
+  for (const p of await b.pages()) {
+    const url = p.url();
+    if (!url.startsWith('https://') || !hostOf(url).endsWith('.neis.go.kr')) continue;
+    const run = (body: string, arg: unknown = null): Promise<unknown> => p.evaluate(`((x)=>{${FIND_APP}${body}})(${JSON.stringify(arg)})`);
+    const ready = await run("return !!window.cpr&&!!A('app/com/main/Index')").catch(() => false);
+    if (ready) return { run, front: () => p.bringToFront() };
+  }
+  return null;
 }

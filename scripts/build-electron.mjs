@@ -10,6 +10,7 @@ const common = {
   format: 'cjs',
   sourcemap: false,
   external: ['electron'],
+  loader: { '.png': 'dataurl' }, // 트레이 아이콘은 파일을 따로 읽지 않고 코드에 넣는다
   tsconfig: 'tsconfig.json',
   logLevel: 'info',
 };

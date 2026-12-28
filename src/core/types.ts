@@ -469,6 +469,8 @@ export type StaffroomEvent =
   | { type: 'settings'; settings: Settings }
   | { type: 'usage'; usage: UsageSummary }
   | { type: 'login'; progress: LoginProgress }
+  /** 모두의 복붙 진행 상태 (자료 내용은 담지 않는다) */
+  | { type: 'tabPaste'; status: import('./tab-paste').TabPasteStatus }
   | { type: 'trace'; taskId: string; entry: TraceEntry }
   | { type: 'limits'; limits: SubscriptionLimits }
   /** 알림 (데스크톱 알림·텔레그램·화면 토스트). plain은 비식별 상태 그대로의 글 — 외부(텔레그램)에는 이것만 보낸다 */

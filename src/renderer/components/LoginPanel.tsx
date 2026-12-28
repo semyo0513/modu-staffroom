@@ -16,7 +16,7 @@ const STATE_TEXT = { running: '진행 중', manual: '직접 이어서', done: '�
 const STATE_KIND = { running: 'info', manual: 'warn', done: 'ok', failed: 'err' } as const;
 
 /**
- * 업무 사이트 자동 로그인 — 인증서(KCaseAgent) 로그인까지만 해 준다. 결재·입력은 하지 않는다.
+ * 업무 사이트 자동 로그인 — 인증서(KCaseAgent) 로그인까지만 해 준다. (복무·출결 입력은 '도구' 탭에서 따로)
  * Windows 데스크톱 앱에서만 동작하고, 웹 데모와 다른 운영체제에서는 이유를 보여 준다.
  */
 export function LoginPanel() {
@@ -191,7 +191,7 @@ export function LoginPanel() {
       <details className="rules">
         <summary>🛡 안전하게 쓰는 법</summary>
         <ul className="plain small">
-          <li>이 앱은 <strong>로그인까지만</strong> 도와요. 결재·공람·성적 입력은 열린 창에서 직접 하세요. 에이전트는 이 창을 조작하지 않아요.</li>
+          <li>여기서는 <strong>로그인까지만</strong> 도와요. 결재·공람·성적 입력은 열린 창에서 직접 하세요. 복무 상신과 학생 출결은 ‘도구’ 탭에서 선생님이 단추를 누를 때만 입력해요. 에이전트(AI)는 이 창을 조작하지 못해요.</li>
           <li>암호가 틀렸다는 알림이 뜨면 <strong>한 번에 멈추고 다시 시도하지 않아요</strong>. (인증서 잠김 방지)</li>
           <li>다른 곳에서 이미 접속 중이면 끊어도 되는지 <strong>먼저 물어봐요</strong>.</li>
           <li>로그인 창은 앱 화면과 분리돼 있고, 허용된 교육청·정부 사이트 주소만 열어요. 파일 내려받기는 막아요.</li>
