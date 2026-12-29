@@ -17,6 +17,7 @@ import { Orchestrator, type SettingsStore } from '../core/orchestrator';
 import { CachedNeis, NEIS_HUB, NeisClient, createNeisApi, dateToYmd, type FetchLike } from '../core/neis';
 import { DEMO_SCENARIOS } from '../core/scenarios';
 import { isAllowedSiteUrl, TARGET_LABEL } from '../core/site-login';
+import { migrateGeminiModel } from '../core/gemini-model';
 import { DEFAULT_SETTINGS, SettingsSchema, type Settings } from '../core/types';
 import { ClaudeCliEngine } from './claude-cli-engine';
 import { FsStorage } from './fs-storage';
@@ -77,7 +78,7 @@ function fileSettingsStore(file: string): SettingsStore {
 
 async function readSavedSettings(file: string): Promise<Partial<Settings>> {
   try {
-    const r = SettingsSchema.partial().safeParse(JSON.parse(await fs.readFile(file, 'utf-8')));
+    const r = SettingsSchema.partial().safeParse(migrateGeminiModel(JSON.parse(await fs.readFile(file, 'utf-8')) as object));
     return r.success ? r.data : {};
   } catch {
     return {};

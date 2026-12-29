@@ -113,7 +113,9 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: 0.92em; backgr
 .input { width: 100%; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); font: inherit; }
 textarea.input, .composer textarea { width: 100%; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); font: inherit; resize: vertical; min-height: 64px; }
 .field { display: grid; gap: 4px; }
-.field > span { font-size: 13px; color: var(--ink-2); font-weight: 600; }
+.field > span, .field > label { font-size: 13px; color: var(--ink-2); font-weight: 600; }
+.field-err { color: var(--err); }
+.input[aria-invalid="true"] { border-color: var(--err); }
 .field.inline { display: flex; align-items: center; gap: 8px; }
 .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 @media (max-width: 560px) { .grid-2 { grid-template-columns: 1fr; } }

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { EngineId, SettingsPatch } from '@core/types';
+import { DEFAULT_GEMINI_MODEL, GEMINI_MODEL_EXAMPLES, GEMINI_MODEL_RULE, isGeminiModelName, normalizeGeminiModel } from '@core/gemini-model';
 import { errMsg } from '@core/util';
 import { api, actions, toast, useStore } from '../store';
 import { Badge, ENGINE_NAME } from './common';
@@ -15,6 +16,7 @@ export function SettingsView() {
   const theme = useStore((s) => s.theme);
   const [claudeBin, setClaudeBin] = useState('');
   const [ollamaUrl, setOllamaUrl] = useState('');
+  const [geminiModel, setGeminiModel] = useState('');
   const [key, setKey] = useState('');
   const [hasKey, setHasKey] = useState(false);
 
@@ -26,6 +28,9 @@ export function SettingsView() {
     }
   }, [settings?.claudeBin, settings?.ollamaUrl]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
+    if (settings) setGeminiModel(settings.geminiModel);
+  }, [settings?.geminiModel]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
     void api().hasSecret?.('gemini').then(setHasKey, () => undefined);
   }, []);
 
@@ -34,6 +39,17 @@ export function SettingsView() {
   const patch = async (p: SettingsPatch) => {
     try {
       await api().updateSettings(p);
+    } catch (e) {
+      toast('err', errMsg(e));
+    }
+  };
+  const model = normalizeGeminiModel(geminiModel);
+  const modelOk = isGeminiModelName(model);
+  const saveModel = async (name: string) => {
+    try {
+      const s = await api().updateSettings({ geminiModel: name });
+      setGeminiModel(s.geminiModel);
+      toast('ok', s.geminiModel === name ? `Gemini 모델을 ${name}(으)로 저장했어요.` : `${name}은(는) 종료된 모델이라 ${s.geminiModel}(으)로 저장했어요.`);
     } catch (e) {
       toast('err', errMsg(e));
     }
@@ -189,6 +205,40 @@ export function SettingsView() {
               <small className="muted">운영체제 보안 저장소로 암호화해 보관해요. 화면으로 되돌려 보내지 않아요.</small>
             </label>
           )}
+          <div className="field">
+            <label htmlFor="gemini-model">Gemini 모델 이름</label>
+            <div className="row">
+              <input
+                id="gemini-model"
+                className="input grow"
+                list="gemini-models"
+                maxLength={80}
+                autoComplete="off"
+                spellCheck={false}
+                value={geminiModel}
+                placeholder={DEFAULT_GEMINI_MODEL}
+                aria-invalid={!modelOk}
+                aria-describedby="gemini-model-help"
+                onChange={(e) => setGeminiModel(e.target.value)}
+              />
+              <datalist id="gemini-models">
+                {GEMINI_MODEL_EXAMPLES.map((m) => (
+                  <option key={m} value={m} />
+                ))}
+              </datalist>
+              <button className="btn" disabled={!modelOk || model === settings.geminiModel} onClick={() => void saveModel(model)}>
+                저장
+              </button>
+              {settings.geminiModel !== DEFAULT_GEMINI_MODEL && (
+                <button className="btn ghost" onClick={() => void saveModel(DEFAULT_GEMINI_MODEL)}>
+                  기본값으로
+                </button>
+              )}
+            </div>
+            <small id="gemini-model-help" className={modelOk ? 'muted' : 'field-err'} role={modelOk ? undefined : 'alert'}>
+              {modelOk ? '모델마다 요금과 답변 품질이 달라요. 이름의 형식만 확인하니, 실제로 있는 모델인지는 구글 안내에서 확인해 주세요.' : GEMINI_MODEL_RULE}
+            </small>
+          </div>
           {api().pickWorkspace && (
             <div className="field">
               <span>작업 폴더</span>

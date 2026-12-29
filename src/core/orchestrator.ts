@@ -10,6 +10,7 @@
  *  2. 외부 쓰기 승인 단계는 교사의 요청문에서만 만들어지고, 승인 없이는 커넥터가 호출되지 않는다.
  *  3. 인증정보(등급 3)가 보이면 업무를 접수하지 않는다.
  */
+import { GEMINI_MODEL_RULE, currentGeminiModel, isGeminiModelName, migrateGeminiModel, normalizeGeminiModel } from './gemini-model';
 import type { MemoryHit } from './api';
 import { ActivityLog } from './activity-log';
 import { DEFAULT_AGENTS, DEFAULT_BUDGET, TONE_TEXT, defaultAgentById, fullSystemPrompt, stripCommonRules } from './agents';
@@ -298,7 +299,7 @@ export class Orchestrator {
     try {
       const saved = await this.settingsStore.load();
       if (saved && typeof saved === 'object') {
-        const r = SettingsSchema.safeParse({ ...this.settings, ...(saved as object) });
+        const r = SettingsSchema.safeParse({ ...this.settings, ...migrateGeminiModel(saved) });
         if (r.success && this.settingsValid(r.data)) this.settings = r.data;
       }
     } catch {
@@ -2021,6 +2022,11 @@ export class Orchestrator {
     const p = SettingsPatchSchema.safeParse(patch);
     if (!p.success) throw new UserError('설정값이 올바르지 않습니다.');
     if (this.platform === 'web' && p.data.demoMode === false) throw new UserError('웹 데모에서는 데모 모드만 사용할 수 있습니다. 데스크톱 앱에서 실제 엔진을 연결하세요.');
+    if (p.data.geminiModel !== undefined) {
+      const model = normalizeGeminiModel(p.data.geminiModel);
+      if (!isGeminiModelName(model)) throw new UserError(`모델 이름이 규칙에 맞지 않아요. ${GEMINI_MODEL_RULE}`);
+      p.data.geminiModel = currentGeminiModel(model);
+    }
     const next = SettingsSchema.safeParse({ ...this.settings, ...p.data });
     if (!next.success) throw new UserError('설정값이 올바르지 않습니다.');
     if (!this.settingsValid(next.data)) throw new UserError('Claude 실행 파일 이름 또는 Ollama 주소가 허용되지 않는 형식입니다.');

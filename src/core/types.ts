@@ -2,6 +2,7 @@
  * 모두의 교무실 — 공용 데이터 스키마 (zod)
  * 파일에서 읽은 값, IPC로 들어온 값은 모두 이 스키마로 검증한 뒤 사용한다.
  */
+import { DEFAULT_GEMINI_MODEL } from './gemini-model';
 import { z } from 'zod';
 import type { Department } from './departments';
 
@@ -323,7 +324,7 @@ export const DEFAULT_SETTINGS: Settings = {
   offlineMode: false,
   workspaceDir: '',
   claudeBin: 'claude',
-  geminiModel: 'gemini-2.5-flash',
+  geminiModel: DEFAULT_GEMINI_MODEL,
   ollamaModel: 'qwen2.5:7b',
   ollamaUrl: 'http://127.0.0.1:11434',
   reviewRounds: 2,

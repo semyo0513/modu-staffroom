@@ -6,7 +6,7 @@
 - 윈도우 설치 파일: [Releases](https://github.com/semyo0513/modu-staffroom/releases)
 - 설계 전체: [`docs/계획.md`](docs/계획.md) · 보안과 검증 상태: [`docs/보안과_검증.md`](docs/보안과_검증.md)
 
-> ⚠ 이 버전(v0.5.0)은 **시험 버전**입니다. 실제 Claude Code 연결과 나이스 응답은 개발 PC에서 확인했지만, **윈도우에서의 자동 로그인 전 과정**, 한글(hwp) 변환, 학교 보안 정책 적합성은 아직 **직접 확인하지 못한 항목**입니다. 반드시 [`docs/보안과_검증.md`](docs/보안과_검증.md)의 "검증하지 못한 것"을 먼저 읽어 주세요.
+> ⚠ 이 버전(v0.5.1)은 **시험 버전**입니다. 실제 Claude Code 연결과 나이스 응답은 개발 PC에서 확인했지만, **윈도우에서의 자동 로그인 전 과정**, 한글(hwp) 변환, 학교 보안 정책 적합성은 아직 **직접 확인하지 못한 항목**입니다. 반드시 [`docs/보안과_검증.md`](docs/보안과_검증.md)의 "검증하지 못한 것"을 먼저 읽어 주세요.
 
 ---
 
@@ -96,7 +96,7 @@ src/main/       # Electron 메인: 창 보안, IPC 검증(ipc.ts), 파일 저장
                 #   자동 로그인(login-service.ts · site-driver.ts)
 src/preload/    # window.staffroom 브리지 (허용 메서드만)
 src/renderer/   # React 화면 + Pixi 사무실(office/)
-tests/          # 258개 테스트 (코어·보안 경계·가짜 CLI·가짜 나이스/로그인 화면)
+tests/          # 281개 테스트 (코어·보안 경계·가짜 CLI·가짜 나이스/로그인 화면)
 scripts/        # build-electron · screenshot · electron-smoke · audit-ui(화면 글자 점검) · make-icon(로고·아이콘) · perf-check(구동 속도)
 ```
 
@@ -114,12 +114,12 @@ node scripts/audit-ui.mjs   # (웹 데모를 4173 포트로 띄운 뒤) 화면 �
 
 **실제 AI 연결(데스크톱 앱)**: 설정 → "데모 모드" 끄기 → 기본 엔진 선택.
 - Claude Code: 이 컴퓨터에 설치·로그인되어 있어야 합니다. 앱은 읽기 전용 도구(`Read,Glob,Grep`)만 허용해 실행합니다.
-- Gemini: 설정에서 키 입력 → 운영체제 보안 저장소로 암호화 보관(암호화를 쓸 수 없으면 저장 거부).
+- Gemini: 설정에서 키 입력 → 운영체제 보안 저장소로 암호화 보관(암호화를 쓸 수 없으면 저장 거부). 모델 이름도 설정에서 바꿀 수 있습니다(기본 `gemini-3.5-flash-lite`, 형식만 확인).
 - Ollama: 로컬 서버 주소 확인. 외부 전송 차단 모드와 함께 쓰는 것을 권장합니다.
 
 **배포 (GitHub Actions)**
 - `main`에 푸시 → `ci.yml`(타입·테스트·빌드), `pages.yml`(웹 데모를 GitHub Pages로 배포)
-- `git tag v0.5.0 && git push origin v0.5.0` → `release.yml`이 윈도우 설치 파일(`*-setup.exe`)과 포터블 exe를 Releases에 올림
+- `git tag v0.5.1 && git push origin v0.5.1` → `release.yml`이 윈도우 설치 파일(`*-setup.exe`)과 포터블 exe를 Releases에 올림
 - 설치 파일은 **코드 서명이 없어** SmartScreen 경고가 뜰 수 있습니다.
 
 ---
