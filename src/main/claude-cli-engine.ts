@@ -24,7 +24,7 @@ const FIXED_PROMPT = '표준 입력으로 전달되는 업무 지시를 수행�
 const MODEL_RE = /^[a-zA-Z0-9._:-]{1,80}$/;
 const SESSION_RE = /^[a-zA-Z0-9-]{8,64}$/;
 /** 셸(cmd.exe)을 거칠 때 위험한 문자 — 실행 파일 경로에 있으면 거부한다 */
-const SHELL_UNSAFE = /["%&|<>^`;$!\r\n]/;
+export const SHELL_UNSAFE = /["%&|<>^`;$!\r\n]/;
 const MAX_STDOUT = 8 * 1024 * 1024;
 /** 로그인 주소로 열어도 되는 곳 — Anthropic 공식 도메인만 */
 const LOGIN_URL_RE = /^https:\/\/(claude\.com|claude\.ai|console\.anthropic\.com|platform\.claude\.com)\/[^\s]*$/;
@@ -355,21 +355,25 @@ export class ClaudeCliEngine implements Engine {
     });
   }
 
-  /** 프로세스 트리까지 종료한다 (윈도우는 taskkill, 그 외는 시그널) */
   private killTree(child: ChildProcess): void {
-    const pid = child.pid;
-    try {
-      if (this.platform === 'win32' && pid) {
-        spawn('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }).on('error', () => child.kill());
-        return;
-      }
-      child.kill('SIGTERM');
-      const t = setTimeout(() => {
-        if (child.exitCode === null) child.kill('SIGKILL');
-      }, 3000);
-      t.unref();
-    } catch {
-      /* 이미 종료됨 */
+    killProcessTree(child, this.platform);
+  }
+}
+
+/** 프로세스 트리까지 종료한다 (윈도우는 taskkill, 그 외는 시그널) */
+export function killProcessTree(child: ChildProcess, platform: NodeJS.Platform): void {
+  const pid = child.pid;
+  try {
+    if (platform === 'win32' && pid) {
+      spawn('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }).on('error', () => child.kill());
+      return;
     }
+    child.kill('SIGTERM');
+    const t = setTimeout(() => {
+      if (child.exitCode === null) child.kill('SIGKILL');
+    }, 3000);
+    t.unref();
+  } catch {
+    /* 이미 종료됨 */
   }
 }

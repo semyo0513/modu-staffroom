@@ -1,5 +1,5 @@
 /**
- * 엔진 어댑터 인터페이스 — Claude Code(헤드리스)·Gemini·Ollama·모의 엔진이 같은 모양으로 동작한다.
+ * 엔진 어댑터 인터페이스 — Claude Code·Codex(헤드리스)·Gemini·Ollama·모의 엔진이 같은 모양으로 동작한다.
  */
 import type { AgentProfile, Sensitivity, SubscriptionLimits } from '../types';
 export type { SubscriptionLimits } from '../types';
@@ -40,7 +40,7 @@ export interface EngineResult {
 }
 
 export interface Engine {
-  readonly id: 'mock' | 'claude-cli' | 'gemini' | 'ollama';
+  readonly id: 'mock' | 'claude-cli' | 'codex' | 'gemini' | 'ollama';
   readonly label: string;
   /** 데이터가 이 컴퓨터 밖으로 나가면 true */
   isExternal(): boolean;

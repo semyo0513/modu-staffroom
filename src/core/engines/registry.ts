@@ -12,7 +12,7 @@ export interface ResolveCtx {
   sensitivity: Sensitivity;
 }
 
-const ALL_IDS: EngineId[] = ['mock', 'claude-cli', 'gemini', 'ollama'];
+const ALL_IDS: EngineId[] = ['mock', 'claude-cli', 'codex', 'gemini', 'ollama'];
 
 export class EngineRegistry {
   private map = new Map<EngineId, Engine>();

@@ -116,7 +116,7 @@ export function NewAgentModal() {
         <span>사용할 AI 엔진</span>
         <select className="input" value={engine} onChange={(e) => setEngine(e.target.value)} disabled={snap.mode === 'demo'}>
           <option value="">기본 엔진 따르기</option>
-          {(['claude-cli', 'gemini', 'ollama'] as const).map((id) => (
+          {(['claude-cli', 'codex', 'gemini', 'ollama'] as const).map((id) => (
             <option key={id} value={id}>
               {ENGINE_NAME[id]}
             </option>

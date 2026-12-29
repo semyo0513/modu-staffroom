@@ -133,6 +133,27 @@ describe('오케스트레이터: 학생 개인정보', () => {
     expect(cur.steps[0]!.note).toMatch(/로컬 엔진/);
   });
 
+  it.each(['codex', 'claude-cli'] as const)('긴 첨부: 파일을 못 읽는 엔진(%s 확인)에는 앞부분을 본문으로 보낸다', async (id) => {
+    const engines = new EngineRegistry();
+    let prompt = '';
+    engines.register(
+      makeEngine({
+        id,
+        run: async (r) => {
+          prompt ||= r.prompt;
+          return { text: '가'.repeat(200), usage: { inputTokens: 1, outputTokens: 1 }, files: [] };
+        },
+      }),
+    );
+    const o = makeOrch({ engines, platform: 'electron', initialSettings: { demoMode: false, defaultEngine: id, aiReview: false } });
+    (o.storage as { realDir?: (p: string) => Promise<string> }).realDir = async (p) => `C:/ws/${p}`;
+    await o.orch.init();
+    await o.orch.submitTask({ text: '첨부 자료를 요약한 문서를 만들어줘 부탁해요', attachments: [{ name: 'a.txt', kind: 'text', content: '긴자료 '.repeat(10_000) }] });
+    await o.orch.whenIdle();
+    expect(prompt.includes('앞부분만 전달됨')).toBe(id === 'codex');
+    expect(prompt.includes('읽기 도구로')).toBe(id === 'claude-cli');
+  });
+
   it('암호화 가능한 Cipher가 있으면 매핑표를 암호화해 저장하고, 재시작 후 복원한다', async () => {
     const cipher: Cipher = {
       available: true,

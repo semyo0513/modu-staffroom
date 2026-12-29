@@ -196,7 +196,7 @@ export function AgentPanel({ agentId }: { agentId: string }) {
             <span>사용할 AI 엔진</span>
             <select className="input" value={agent.engine ?? ''} onChange={(e) => void setEngine(e.target.value)} disabled={mode === 'demo'}>
               <option value="">기본 엔진 따르기</option>
-              {(['claude-cli', 'gemini', 'ollama', 'mock'] as const).map((id) => (
+              {(['claude-cli', 'codex', 'gemini', 'ollama', 'mock'] as const).map((id) => (
                 <option key={id} value={id}>
                   {ENGINE_NAME[id]}
                   {engines && !engines[id]?.ok ? ' (연결 안 됨)' : ''}

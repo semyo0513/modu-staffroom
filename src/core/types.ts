@@ -16,7 +16,7 @@ export type PermissionLevel = z.infer<typeof PermissionLevelSchema>;
 export const SensitivitySchema = z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3)]);
 export type Sensitivity = z.infer<typeof SensitivitySchema>;
 
-export const EngineIdSchema = z.enum(['mock', 'claude-cli', 'gemini', 'ollama']);
+export const EngineIdSchema = z.enum(['mock', 'claude-cli', 'codex', 'gemini', 'ollama']);
 export type EngineId = z.infer<typeof EngineIdSchema>;
 
 /* ───────── 에이전트 ───────── */

@@ -23,6 +23,7 @@ export const STEP_STATUS: Record<StepStatus, string> = {
 export const ENGINE_NAME: Record<string, string> = {
   mock: '모의 엔진(데모)',
   'claude-cli': 'Claude Code',
+  codex: 'Codex (ChatGPT)',
   gemini: 'Gemini API',
   ollama: 'Ollama(로컬)',
 };

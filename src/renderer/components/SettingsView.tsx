@@ -85,7 +85,7 @@ export function SettingsView() {
         <label className="field">
           <span>기본 AI 엔진</span>
           <select className="input" value={settings.defaultEngine} disabled={settings.demoMode} onChange={(e) => void patch({ defaultEngine: e.target.value as EngineId })}>
-            {(['claude-cli', 'gemini', 'ollama'] as const).map((id) => (
+            {(['claude-cli', 'codex', 'gemini', 'ollama'] as const).map((id) => (
               <option key={id} value={id}>
                 {ENGINE_NAME[id]}
               </option>
@@ -137,7 +137,7 @@ export function SettingsView() {
             </tr>
           </thead>
           <tbody>
-            {(['claude-cli', 'gemini', 'ollama', 'mock'] as const).map((id) => {
+            {(['claude-cli', 'codex', 'gemini', 'ollama', 'mock'] as const).map((id) => {
               const e = snap.engines[id];
               return (
                 <tr key={id}>

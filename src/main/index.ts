@@ -20,6 +20,7 @@ import { isAllowedSiteUrl, TARGET_LABEL } from '../core/site-login';
 import { migrateGeminiModel } from '../core/gemini-model';
 import { DEFAULT_SETTINGS, SettingsSchema, type Settings } from '../core/types';
 import { ClaudeCliEngine } from './claude-cli-engine';
+import { CodexEngine } from './codex-engine';
 import { FsStorage } from './fs-storage';
 import { dispatch, type Handlers } from './ipc';
 import { LoginService, defaultAgentState, defaultCertNames } from './login-service';
@@ -103,6 +104,7 @@ async function boot(): Promise<void> {
   engines.register(new MockEngine({ stepDelayMs: 700 }));
   const claudeEngine = new ClaudeCliEngine({ getBin: () => current.claudeBin || 'claude', getFallbackCwd: () => storage.realDir('scratch') });
   engines.register(claudeEngine);
+  engines.register(new CodexEngine({ getCwd: () => storage.realDir('scratch') }));
   engines.register(new GeminiEngine(() => secrets.get('gemini'), () => current.geminiModel));
   engines.register(new OllamaEngine(() => current.ollamaUrl, () => current.ollamaModel));
 

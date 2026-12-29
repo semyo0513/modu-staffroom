@@ -12,6 +12,7 @@ import { AGENT_STATUS, Avatar } from './common';
 const ENGINE_TAG: Record<EngineId, { label: string; color: number }> = {
   mock: { label: '모의', color: 0x6d6250 },
   'claude-cli': { label: 'Claude', color: 0xa8542f },
+  codex: { label: 'Codex', color: 0x2f6f62 },
   gemini: { label: 'Gemini', color: 0x3b6fb6 },
   ollama: { label: 'Ollama', color: 0x44505c },
 };

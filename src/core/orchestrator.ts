@@ -1002,7 +1002,8 @@ export class Orchestrator {
         const path = inputPath(task.id, i, a.name);
         const content = (await this.storage.read(path)) ?? '';
         if (content.length > INLINE_LIMIT) {
-          if (cwd) atts.push({ name: a.name, kind: a.kind, content: '', ref: path.replace(`tasks/${task.id}/`, '') });
+          // 파일을 직접 읽을 수 있는 엔진은 Claude Code뿐이다
+          if (cwd && engine.id === 'claude-cli') atts.push({ name: a.name, kind: a.kind, content: '', ref: path.replace(`tasks/${task.id}/`, '') });
           else atts.push({ name: a.name, kind: a.kind, content: content.slice(0, INLINE_LIMIT) + '\n…(길이 제한으로 앞부분만 전달됨)' });
         } else atts.push({ name: a.name, kind: a.kind, content });
       }
