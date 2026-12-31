@@ -1,5 +1,7 @@
 # 모두의 교무실
 
+[English](README.en.md) · [기여 안내서](CONTRIBUTING.md) · [MIT 라이선스](LICENSE)
+
 교사가 **업무만 입력**하면 캐릭터 에이전트 팀이 사무실에서 나눠 처리하는 학교 업무용 앱입니다. 결과물은 항상 **초안**이고, 외부로 나가는 작업(공문 발송·결재·나이스 입력·일정 등록)은 **교사가 미리보기를 보고 승인해야** 실행됩니다.
 
 - 웹 데모(설치 없이 체험): https://semyo0513.github.io/modu-staffroom/ — 모의 응답만 나오며 외부 전송이 없습니다.
@@ -123,6 +125,10 @@ node scripts/audit-ui.mjs   # (웹 데모를 4173 포트로 띄운 뒤) 화면 �
 - `git tag v0.6.0 && git push origin v0.6.0` → `release.yml`이 윈도우 설치 파일(`*-setup.exe`)과 포터블 exe를 Releases에 올림
 - 설치 파일은 **코드 서명이 없어** SmartScreen 경고가 뜰 수 있습니다.
 
+## 5. 함께 만들기
+
+코딩을 몰라도 작업 가이드 문장, 교무 스킬, 설명서, 지역별·PC별 확인 결과로 참여할 수 있습니다. [기여 안내서](CONTRIBUTING.md)를 읽고 [처음 하기 좋은 이슈](https://github.com/semyo0513/modu-staffroom/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)에서 골라 주세요. 이슈나 화면 사진에 **실제 학생·보호자·교직원 정보를 올리지 마세요.**
+
 ---
 
-ⓒ 2026. 창순기획 Co. All rights reserved. 별도 라이선스를 정하기 전까지 모든 권리를 보유합니다(오픈소스 라이선스 없음).
+ⓒ 2026. 창순기획 Co. 이 프로젝트는 [MIT 라이선스](LICENSE)로 공개합니다.
