@@ -13,11 +13,12 @@ import type {
   StepKey,
   TaskType,
 } from './types';
+import { csvHasPersonalColumns, hasPersonalInfo } from './pii';
 
 export interface AttachmentHint {
   name: string;
   kind: AttachmentKind;
-  /** 앞부분 일부(헤더 판별용) */
+  /** 첨부 내용. 뒤쪽에 나오는 이름도 찾아야 하므로 자르지 않고 넘긴다 */
   head: string;
 }
 
@@ -80,8 +81,11 @@ export function containsSecret(text: string): boolean {
 }
 
 const PII_WORDS = ['명렬', '상담 기록', '상담기록', '학부모 상담', '학생 이름', '학번'];
+/** 개인정보 열 규칙(csvHasPersonalColumns)보다 넓게 본다 — 가릴 열을 못 찾아도 학생 정보 업무로는 다룬다 */
 const PII_HEADER = /(이름|성명|학번|연락처|주민)/;
-const PII_PATTERN = /\b01[016789][-.\s]?\d{3,4}[-.\s]?\d{4}\b|\b\d{6}[-\s]?[1-4]\d{6}\b|(?:이름|성명)\s*[:：]\s*[가-힣]{2,4}/;
+/** 이름을 적는 칸이 있는 글 (성씨 목록에 없는 이름도 놓치지 않도록 이름 규칙과 별도로 본다) */
+const NAME_LABEL = /(?:이름|성명)\s*[:：]\s*[가-힣]{2,4}/;
+const looksPersonal = (text: string): boolean => NAME_LABEL.test(text) || hasPersonalInfo(text);
 
 const EXTERNAL_RULES: { kind: ExternalKind; label: string; re: RegExp }[] = [
   { kind: 'neis_input', label: '나이스 입력', re: /나이스.{0,12}(입력|등록|저장|반영)|(입력|등록|저장|반영).{0,8}나이스/ },
@@ -115,8 +119,8 @@ export function classify(text: string, attachments: AttachmentHint[] = []): Clas
     sensitivity = 3;
     reasons.push('인증정보로 보이는 문자열 감지');
   } else {
-    const attPii = attachments.some((a) => (a.kind === 'csv' ? PII_HEADER.test(a.head.split('\n')[0] ?? '') : PII_PATTERN.test(a.head)));
-    const textPii = PII_PATTERN.test(text) || PII_WORDS.some((w) => text.includes(w));
+    const attPii = attachments.some((a) => (a.kind === 'csv' && (PII_HEADER.test(a.head.split('\n')[0] ?? '') || csvHasPersonalColumns(a.head))) || looksPersonal(a.head));
+    const textPii = looksPersonal(text) || PII_WORDS.some((w) => text.includes(w));
     if (best === '성적' || best === '생기부' || attPii || textPii) {
       sensitivity = 2;
       reasons.push('학생 개인정보 가능성 → 비식별 처리');

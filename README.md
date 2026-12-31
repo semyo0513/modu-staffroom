@@ -8,7 +8,7 @@
 - 윈도우 설치 파일: [Releases](https://github.com/semyo0513/modu-staffroom/releases)
 - 설계 전체: [`docs/계획.md`](docs/계획.md) · 보안과 검증 상태: [`docs/보안과_검증.md`](docs/보안과_검증.md)
 
-> ⚠ 이 버전(v0.6.0)은 **시험 버전**입니다. 실제 Claude Code 연결과 나이스 응답은 개발 PC에서 확인했지만, **윈도우에서의 자동 로그인 전 과정**, 한글(hwp) 변환, 학교 보안 정책 적합성은 아직 **직접 확인하지 못한 항목**입니다. 반드시 [`docs/보안과_검증.md`](docs/보안과_검증.md)의 "검증하지 못한 것"을 먼저 읽어 주세요.
+> ⚠ 이 버전(v0.6.1)은 **시험 버전**입니다. 실제 Claude Code 연결과 나이스 응답은 개발 PC에서 확인했지만, **윈도우에서의 자동 로그인 전 과정**, 한글(hwp) 변환, 학교 보안 정책 적합성은 아직 **직접 확인하지 못한 항목**입니다. 반드시 [`docs/보안과_검증.md`](docs/보안과_검증.md)의 "검증하지 못한 것"을 먼저 읽어 주세요.
 
 ---
 
@@ -30,7 +30,7 @@
 | 에이전트 | 해든(총괄) · 나래(행정·공문) · 보람(수업·평가) · 다온(성적·생기부) · 가람(일정·소통) · 한결(검수). 이름·외형·역할 지침·엔진 변경 가능, **권한은 변경 불가**. 새 에이전트를 **직접 만들 수 있음**(최대 12명, 템플릿 6종, 권한은 읽기·쓰기 L0/L1 고정) |
 | 업무 흐름 | 접수 → 분류 → 작성 → **검수(반려 시 재작성, 최대 설정 횟수)** → 승인 → 실행 기록 |
 | 승인 | 외부 작업은 항상 미리보기 + 교사 승인. 에이전트는 L3(외부 쓰기) 권한을 가질 수 없음 |
-| 개인정보 | 학생 이름·학번·전화·메일·주민번호를 `[학생001]` 같은 표지로 바꿔 AI에 전달, 최종본에서만 이 컴퓨터에서 복원 |
+| 개인정보 | 학생·보호자 이름, 학번, 전화, 메일, 주민번호·외국인등록번호, CSV의 생년월일·주소를 `[학생001]` 같은 표지로 바꿔 AI에 전달, 최종본에서만 이 컴퓨터에서 복원. 규칙으로 찾으므로 **호칭 없이 이름만 적으면 놓칠 수 있음** |
 | 보드·기록 | 6열 업무 보드, 활동 기록, 에이전트 간 쪽지 |
 | 엔진 | Claude Code(헤드리스) · Codex(헤드리스, ChatGPT 계정) · Gemini API · Ollama(로컬) · 모의 엔진(데모). 외부 전송 차단 모드에서는 학생 정보 업무를 로컬 엔진만 처리 |
 | 토큰 사용량 | 머리말 게이지 + 상세 창(에이전트별·최근 7일). 하루 한도를 정하면 70%에서 주황, 100%에서 빨강, 넘으면 새 업무 접수를 막음. **앱이 직접 센 값**이며 요금제의 실제 한도와는 다름(데모는 글자 수 추정치) |
@@ -90,7 +90,7 @@
 
 ```
 src/core/       # 순수 TypeScript 코어 — 웹 데모와 데스크톱 앱이 똑같이 사용
-  orchestrator.ts  업무 흐름·승인·복구      pii.ts  비식별/복원      safety.ts  권한·예산·승인 게이트
+  orchestrator.ts  업무 흐름·승인·복구      pii.ts · names.ts  비식별/복원      safety.ts  권한·예산·승인 게이트
   agents.ts 에이전트 기본값·템플릿  usage.ts 토큰 집계  neis.ts 나이스 조회  site-login.ts 로그인 절차  recipes.ts 업무 레시피
   engines/         Claude 출력 파서 · Gemini · Ollama · 모의 엔진 · 엔진 선택
 src/main/       # Electron 메인: 창 보안, IPC 검증(ipc.ts), 파일 저장소(fs-storage.ts),
@@ -98,7 +98,7 @@ src/main/       # Electron 메인: 창 보안, IPC 검증(ipc.ts), 파일 저장
                 #   자동 로그인(login-service.ts · site-driver.ts)
 src/preload/    # window.staffroom 브리지 (허용 메서드만)
 src/renderer/   # React 화면 + Pixi 사무실(office/)
-tests/          # 295개 테스트 (코어·보안 경계·가짜 CLI·가짜 나이스/로그인 화면)
+tests/          # 317개 테스트 (코어·보안 경계·가짜 CLI·가짜 나이스/로그인 화면)
 scripts/        # build-electron · screenshot · electron-smoke · audit-ui(화면 글자 점검) · make-icon(로고·아이콘) · perf-check(구동 속도)
 ```
 
@@ -122,7 +122,7 @@ node scripts/audit-ui.mjs   # (웹 데모를 4173 포트로 띄운 뒤) 화면 �
 
 **배포 (GitHub Actions)**
 - `main`에 푸시 → `ci.yml`(타입·테스트·빌드), `pages.yml`(웹 데모를 GitHub Pages로 배포)
-- `git tag v0.6.0 && git push origin v0.6.0` → `release.yml`이 윈도우 설치 파일(`*-setup.exe`)과 포터블 exe를 Releases에 올림
+- `git tag v0.6.1 && git push origin v0.6.1` → `release.yml`이 윈도우 설치 파일(`*-setup.exe`)과 포터블 exe를 Releases에 올림
 - 설치 파일은 **코드 서명이 없어** SmartScreen 경고가 뜰 수 있습니다.
 
 ## 5. 함께 만들기

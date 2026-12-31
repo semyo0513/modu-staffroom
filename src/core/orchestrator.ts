@@ -688,7 +688,7 @@ export class Orchestrator {
     // 인증정보 차단 (요청문·첨부 모두)
     const cls = classify(
       text,
-      attachments.map((a) => ({ name: a.name, kind: a.kind, head: a.content.slice(0, 600) })),
+      attachments.map((a) => ({ name: a.name, kind: a.kind, head: a.content })),
     );
     if (cls.sensitivity === 3 || attachments.some((a) => containsSecret(a.content))) {
       await this.log.add({ actor: '시스템', event: '접수 거부', detail: '인증정보로 보이는 내용이 있어 업무를 접수하지 않았습니다.', level: 'warn' });
@@ -1269,7 +1269,8 @@ export class Orchestrator {
 
     // 실명 복원본은 로컬 폴더에만 만든다 (학생 정보 업무)
     const restored = this.re(draft);
-    const base = safeFileName(this.re(task.title), '결과');
+    // 파일 이름에는 실명 대신 표지를 쓴다 — 이 경로가 task.json에 남고, 그 폴더는 Claude Code가 읽을 수 있다
+    const base = safeFileName(task.title, '결과');
     const finalPath = `outputs/${task.id}/final/${base}.md`;
     if (normalizeRelPath(finalPath)) {
       await this.storage.write(finalPath, restored + '\n');

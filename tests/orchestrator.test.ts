@@ -100,6 +100,34 @@ describe('오케스트레이터: 학생 개인정보', () => {
     expect(finalText).toContain('80.4');
   });
 
+  it('흔한 요청과 다양한 첨부에서도 실명이 엔진·파일로 가지 않는다', async () => {
+    const cases: { text: string; attachments?: { name: string; kind: 'csv' | 'text'; content: string }[]; secrets: string[] }[] = [
+      { text: '김가나 학생에게 줄 칭찬 문구를 써줘', secrets: ['김가나'] },
+      { text: '변가람 학생 지각 안내문을 써줘', secrets: ['변가람'] },
+      { text: '도하늘 어머님께 드릴 말씀을 정리해줘', secrets: ['도하늘'] },
+      { text: '외국인등록번호 120305-5123456 서류를 정리해줘', secrets: ['5123456'] },
+      { text: '이 파일을 정리해줘', attachments: [{ name: 'a.csv', kind: 'csv', content: '학생 이름,학부모 성명,생년월일,주소\n김가나,이다라,2012-03-05,진주시 가상로 1\n' }], secrets: ['김가나', '이다라', '2012-03-05', '가상로'] },
+      { text: '이 파일을 정리해줘', attachments: [{ name: 'b.csv', kind: 'csv', content: '성 명,번호\n김가나,1\n' }], secrets: ['김가나'] },
+      { text: '이 글을 요약해줘', attachments: [{ name: 'c.txt', kind: 'text', content: `${'가상의 긴 글입니다. '.repeat(100)}석가람 학생의 소감` }], secrets: ['석가람'] },
+    ];
+    for (const c of cases) {
+      const o = makeOrch();
+      await o.orch.init();
+      const t = await o.orch.submitTask({ text: c.text, attachments: c.attachments });
+      await o.orch.whenIdle();
+      expect(o.orch.getTask(t.id)!.sensitivity, c.text).toBe(2);
+      const files = Object.entries(await allFiles(o.storage)).filter(([path]) => !path.includes('/final/'));
+      expect(o.spy.prompts.length, c.text).toBeGreaterThan(0);
+      // 완성본은 내용에만 실명이 있고 파일 이름에는 없다
+      const final = o.orch.getTask(t.id)!.outputs.find((x) => x.final)!;
+      for (const n of c.secrets) {
+        expect(final.path, `파일 이름에 ${n} 노출`).not.toContain(n);
+        for (const p of o.spy.prompts) expect(p, `${c.text} → 엔진에 ${n} 노출`).not.toContain(n);
+        for (const [path, content] of files) expect(content, `${path}에 ${n} 노출`).not.toContain(n);
+      }
+    }
+  });
+
   it('인증정보가 포함된 요청·첨부는 접수하지 않는다', async () => {
     const o = makeOrch();
     await o.orch.init();

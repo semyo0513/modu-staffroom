@@ -11,7 +11,7 @@ Two rules shape the design:
 
 **Try it:** [web demo](https://semyo0513.github.io/modu-staffroom/) (mock responses, sample data, nothing is sent anywhere) · [Windows installers](https://github.com/semyo0513/modu-staffroom/releases)
 
-> **Status: test version (v0.6.0).** The Claude Code connection and live NEIS responses have been checked on the developer's PC. The full automatic sign-in flow on Windows, HWP conversion and compliance with individual school security policies have **not** been verified yet. The full list of verified and unverified items is in [docs/보안과_검증.md](docs/보안과_검증.md) (Korean).
+> **Status: test version (v0.6.1).** The Claude Code connection and live NEIS responses have been checked on the developer's PC. The full automatic sign-in flow on Windows, HWP conversion and compliance with individual school security policies have **not** been verified yet. The full list of verified and unverified items is in [docs/보안과_검증.md](docs/보안과_검증.md) (Korean).
 
 ![The staffroom with seven agents](docs/screens/office-7agents.png)
 
@@ -25,7 +25,7 @@ Korean teachers work across several systems that general-purpose AI tools do not
 | --- | --- |
 | Agents | Six default agents (coordination, administration, teaching, grading and records, schedule, review). Teachers can add their own, up to 12 in total. Permissions cannot be raised from the UI. |
 | Workflow | Intake → classification → draft → review (sent back for rewriting when it fails) → teacher approval → log |
-| Student privacy | Names, student IDs, phone numbers, emails and resident registration numbers are replaced with tokens such as `[학생001]` before text reaches an AI engine, and restored only on the local computer. |
+| Student privacy | Names of students and guardians, student IDs, phone numbers, emails, resident and foreigner registration numbers, and birth date and address columns in CSV files are replaced with tokens such as `[학생001]` before text reaches an AI engine, and restored only on the local computer. |
 | Engines | Claude Code (headless), Codex (headless), Gemini API, Ollama (local), and a mock engine for the demo. A "block external transfer" mode sends student-related tasks to local engines only. |
 | School data | School search, meals with allergen codes, class timetables and the academic calendar through the public NEIS Open API |
 | Guides and skills | 15 task guides (pick a situation, fill in the blanks) and 5 built-in writing skills, such as letters to parents and assessment rubrics |

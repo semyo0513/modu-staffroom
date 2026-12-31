@@ -6,9 +6,13 @@
  *
  * 한계(중요): 규칙 기반이므로 "명부·라벨·호칭에서 확인된 이름"과 "정형 패턴"만 잡는다.
  * 자유 서술 속 고유한 활동명 등은 완전히 걸러내지 못하므로 검수 단계와 교사 확인이 필수다.
+ * 이름을 찾는 규칙은 names.ts에 있다.
  */
+import { findNames, looksLikeName, nameColumn, normalizeHeader, type PersonKind } from './names';
 
-export type PiiKind = '학생' | '학번' | '전화' | '메일' | '주민';
+export type PiiKind = '학생' | '보호자' | '학번' | '전화' | '메일' | '주민' | '주소';
+
+const zeroCounts = (): Record<PiiKind, number> => ({ 학생: 0, 보호자: 0, 학번: 0, 전화: 0, 메일: 0, 주민: 0, 주소: 0 });
 
 export interface PiiFinding {
   kind: PiiKind;
@@ -35,28 +39,20 @@ export class NoCipher implements Cipher {
   }
 }
 
-const RRN = /\b\d{6}[-\s]?[1-4]\d{6}\b/g;
-const PHONE = /\b01[016789][-.\s]?\d{3,4}[-.\s]?\d{4}\b/g;
-const EMAIL = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
-const TOKEN_RE = /\[(학생|학번|전화|메일|주민)(\d{3,})\]/g;
+/**
+ * 주민등록번호(뒷자리 1~4)와 외국인등록번호(5~8).
+ * 5~8은 ISBN 같은 13자리 숫자와 헷갈리기 쉬워, 붙임표가 있거나 앞 여섯 자리가 날짜일 때만 본다.
+ */
+const RRN_SRC = String.raw`\b\d{6}[-\s]?[1-4]\d{6}\b|\b\d{6}-[5-8]\d{6}\b|\b\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\s?[5-8]\d{6}\b`;
+const PHONE_SRC = String.raw`\b01[016789][-.\s]?\d{3,4}[-.\s]?\d{4}\b`;
+const EMAIL_SRC = String.raw`\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b`;
 
-/** 한국인 성씨(상위권) — 호칭·라벨 기반 이름 추정 시 오탐을 줄이는 데 쓴다 */
-const SURNAMES = '김이박최정강조윤장임한오서신권황안송류전홍고문양손배백허유남심노하곽성차주우구민나진지엄채원천방공현';
-/** 호칭 앞에 자주 오는 일반 단어(이름이 아님) */
-const STOP_WORDS = new Set([
-  '우리', '모든', '해당', '담당', '다른', '어떤', '전체', '같은', '신입', '재학', '졸업', '일부', '각각', '본교', '이번', '다음', '지난', '새로', '한국', '문제',
-  '고등', '중등', '초등', '대학', '전학', '유학', '일반', '장애', '하위', '상위', '우수', '신규', '외국', '국내', '남학', '여학', '학급',
-]);
-/** 이름 뒤에 붙는 조사 한 글자 — 라벨 뒤에서 조사까지 이름으로 읽히는 것을 보정한다 */
-const PARTICLES = '은는이가을를의도와과에';
+/** 정형 패턴 정규식. 전역(g) 정규식은 상태를 가지므로 쓸 때마다 새로 만든다 */
+export const rrnRe = (): RegExp => new RegExp(RRN_SRC, 'g');
+export const phoneRe = (): RegExp => new RegExp(PHONE_SRC, 'g');
+export const emailRe = (): RegExp => new RegExp(EMAIL_SRC, 'g');
 
-const LABELED = /(?:이름|성명|학생명|학생\s*이름)\s*[:：]?\s*([가-힣]{2,4})(?![가-힣])/g;
-/** '이다라 학생은', '김가나 학부모님께' 처럼 조사가 붙어도 잡는다. (학생회·학생부·학생증 등 복합어는 제외) */
-const HONORIFIC = /([가-힣]{2,4})\s?(?:학생|학부모님?)(?!회|부|증|처|복|지도)/g;
-
-function looksLikeName(s: string): boolean {
-  return s.length >= 2 && s.length <= 4 && SURNAMES.includes(s[0]!) && !STOP_WORDS.has(s);
-}
+const TOKEN_RE = /\[(학생|보호자|학번|전화|메일|주민|주소)(\d{3,})\]/g;
 
 const digits = (s: string) => s.replace(/\D/g, '');
 
@@ -67,16 +63,17 @@ export interface RosterEntry {
 
 export class PiiVault {
   private forward = new Map<string, string>(); // `${kind}:${value}` → 토큰
-  private reverse = new Map<string, string>(); // 토큰 → 값
-  private counters: Record<PiiKind, number> = { 학생: 0, 학번: 0, 전화: 0, 메일: 0, 주민: 0 };
-  private names = new Set<string>();
+  private reverse = new Map<string, string>(); // 토큰 → 처음 적힌 모양 그대로의 값
+  private counters = zeroCounts();
+  private names = new Map<string, PersonKind>();
   private ids = new Set<string>();
 
   /* ── 명부 ── */
 
-  addName(name: string): void {
+  /** 학생으로 한 번 등록된 이름은 보호자로 바꾸지 않는다 (토큰이 흔들리지 않게) */
+  addName(name: string, kind: PersonKind = '학생'): void {
     const n = name.trim();
-    if (n.length >= 2) this.names.add(n);
+    if (n.length >= 2 && !this.names.has(n)) this.names.set(n, kind);
   }
   addStudentId(id: string): void {
     const v = id.trim();
@@ -95,46 +92,41 @@ export class PiiVault {
 
   /* ── 토큰 ── */
 
-  tokenFor(kind: PiiKind, value: string): string {
+  /**
+   * 값에 해당하는 토큰을 만든다. value는 같은 값인지 비교하는 데 쓰고(예: 숫자만),
+   * shown은 복원할 때 돌려줄 모양이다(예: 010-1234-5678).
+   */
+  tokenFor(kind: PiiKind, value: string, shown: string = value): string {
     const key = `${kind}:${value}`;
     const existing = this.forward.get(key);
     if (existing) return existing;
     const n = ++this.counters[kind];
     const token = `[${kind}${String(n).padStart(3, '0')}]`;
     this.forward.set(key, token);
-    this.reverse.set(token, value);
+    this.reverse.set(token, shown);
     return token;
   }
 
   /** 라벨·호칭에서 이름을 찾아 명부에 등록한다 */
   private discoverNames(text: string): void {
-    for (const re of [LABELED, HONORIFIC]) {
-      re.lastIndex = 0;
-      let m: RegExpExecArray | null;
-      while ((m = re.exec(text))) {
-        let cand = m[1]!;
-        // '박마바는' 처럼 3글자 이름 + 조사가 한 덩어리로 잡히면 조사를 떼어 낸다 (복원 시 조사가 그대로 남으므로 손실 없음)
-        if (cand.length === 4 && PARTICLES.includes(cand[3]!) && looksLikeName(cand.slice(0, 3))) cand = cand.slice(0, 3);
-        if (looksLikeName(cand)) this.addName(cand);
-      }
-    }
+    for (const f of findNames(text)) this.addName(f.name, f.kind);
   }
 
   /** 텍스트에서 개인정보를 토큰으로 치환한다 */
   deidentify(text: string): { text: string; counts: Record<PiiKind, number> } {
-    const counts: Record<PiiKind, number> = { 학생: 0, 학번: 0, 전화: 0, 메일: 0, 주민: 0 };
+    const counts = zeroCounts();
     let out = text;
     this.discoverNames(out);
 
     const swap = (re: RegExp, kind: PiiKind) => {
       out = out.replace(re, (m) => {
         counts[kind]++;
-        return this.tokenFor(kind, kind === '메일' ? m.toLowerCase() : digits(m));
+        return this.tokenFor(kind, kind === '메일' ? m.toLowerCase() : digits(m), m);
       });
     };
-    swap(RRN, '주민');
-    swap(PHONE, '전화');
-    swap(EMAIL, '메일');
+    swap(rrnRe(), '주민');
+    swap(phoneRe(), '전화');
+    swap(emailRe(), '메일');
 
     for (const id of [...this.ids].sort((a, b) => b.length - a.length)) {
       if (!out.includes(id)) continue;
@@ -143,11 +135,11 @@ export class PiiVault {
       counts.학번 += parts.length - 1;
       out = parts.join(token);
     }
-    for (const name of [...this.names].sort((a, b) => b.length - a.length)) {
+    for (const [name, kind] of [...this.names].sort((a, b) => b[0].length - a[0].length)) {
       if (!out.includes(name)) continue;
-      const token = this.tokenFor('학생', name);
+      const token = this.tokenFor(kind, name);
       const parts = out.split(name);
-      counts.학생 += parts.length - 1;
+      counts[kind] += parts.length - 1;
       out = parts.join(token);
     }
     return { text: out, counts };
@@ -164,18 +156,16 @@ export class PiiVault {
     const push = (kind: PiiKind, value: string, index: number) =>
       found.push({ kind, sample: value.slice(0, 1) + '…', index });
     for (const [re, kind] of [
-      [RRN, '주민'],
-      [PHONE, '전화'],
-      [EMAIL, '메일'],
+      [rrnRe(), '주민'],
+      [phoneRe(), '전화'],
+      [emailRe(), '메일'],
     ] as const) {
-      re.lastIndex = 0;
-      let m: RegExpExecArray | null;
-      while ((m = re.exec(text))) push(kind, m[0], m.index);
+      for (const m of text.matchAll(re)) push(kind, m[0], m.index);
     }
     if (opts.roster !== false) {
-      for (const name of this.names) {
+      for (const [name, kind] of this.names) {
         const i = text.indexOf(name);
-        if (i >= 0) push('학생', name, i);
+        if (i >= 0) push(kind, name, i);
       }
       for (const id of this.ids) {
         const i = text.indexOf(id);
@@ -191,7 +181,13 @@ export class PiiVault {
     return JSON.stringify({
       v: 1,
       map: [...this.forward.entries()],
-      names: [...this.names],
+      names: [...this.names.keys()],
+      guardians: [...this.names].filter(([, kind]) => kind === '보호자').map(([n]) => n),
+      // 비교용 값과 적힌 모양이 다른 것만 따로 둔다 (0.6.0에서 저장한 대응표에는 없다)
+      shown: [...this.forward.entries()]
+        .map(([key, token]) => [token, this.reverse.get(token)!, key.slice(key.indexOf(':') + 1)] as const)
+        .filter(([, shown, value]) => shown !== value)
+        .map(([token, shown]) => [token, shown]),
       ids: [...this.ids],
       counters: this.counters,
     });
@@ -202,6 +198,8 @@ export class PiiVault {
     const o = JSON.parse(json) as {
       map?: [string, string][];
       names?: string[];
+      guardians?: string[];
+      shown?: [string, string][];
       ids?: string[];
       counters?: Partial<Record<PiiKind, number>>;
     };
@@ -210,7 +208,9 @@ export class PiiVault {
       const idx = key.indexOf(':');
       v.reverse.set(token, key.slice(idx + 1));
     }
-    for (const n of o.names ?? []) v.names.add(n);
+    for (const [token, shown] of o.shown ?? []) if (v.reverse.has(token)) v.reverse.set(token, shown);
+    const guardians = new Set(o.guardians ?? []);
+    for (const n of o.names ?? []) v.names.set(n, guardians.has(n) ? '보호자' : '학생');
     for (const i of o.ids ?? []) v.ids.add(i);
     for (const k of Object.keys(v.counters) as PiiKind[]) v.counters[k] = o.counters?.[k] ?? v.counters[k];
     return v;
@@ -258,13 +258,45 @@ export function toCsv(rows: string[][]): string {
   return rows.map((r) => r.map(esc).join(',')).join('\n') + '\n';
 }
 
+/** 띄어쓰기·괄호를 없앤 머리글(normalizeHeader)과 비교한다 */
 const COL = {
-  name: /^(이름|성명|학생명|학생이름|name)$/i,
-  id: /(학번|student.?id)/i,
-  phone: /(연락처|전화|휴대|phone)/i,
-  mail: /(메일|e-?mail)/i,
-  rrn: /(주민|생년월일)/,
+  id: /(학번|studentid)/,
+  phone: /(연락처|연락망|전화|휴대|핸드폰|phone)/,
+  mail: /(메일|e?mail)/,
+  rrn: /(주민|외국인등록)/,
+  birth: /(생년월일|생일|birth)/,
+  address: /(주소|거주지)/,
+  /** 사람이 사는 곳이 아닌 주소 */
+  notHome: /(메일|mail|홈페이지|누리집|웹|url|ip|링크|사이트|학교|기관|장소)/,
 };
+
+type Column = { kind: PiiKind; checkValue?: boolean; birth?: boolean };
+
+/** 머리글로 개인정보 열인지 정한다. 개인정보 열이 아니면 null */
+function columnOf(header: string): Column | null {
+  const name = nameColumn(header);
+  if (name) return name;
+  const h = normalizeHeader(header);
+  if (COL.id.test(h)) return { kind: '학번' };
+  if (COL.phone.test(h)) return { kind: '전화' };
+  if (COL.mail.test(h)) return { kind: '메일' };
+  if (COL.birth.test(h)) return { kind: '주민', birth: true };
+  if (COL.rrn.test(h)) return { kind: '주민' };
+  if (COL.address.test(h) && !COL.notHome.test(h)) return { kind: '주소' };
+  return null;
+}
+
+/** 머리글에 개인정보 열이 있는 CSV인가 (학생 정보 업무 판정용) */
+export function csvHasPersonalColumns(csv: string): boolean {
+  const end = csv.search(/[\r\n]/);
+  const header = parseCsv(end < 0 ? csv : csv.slice(0, end))[0] ?? [];
+  return header.some((h) => columnOf(h) !== null);
+}
+
+/** 글에 개인정보로 보이는 내용이 있는가 (학생 정보 업무 판정용). 이름은 확실한 것만 본다. */
+export function hasPersonalInfo(text: string): boolean {
+  return rrnRe().test(text) || phoneRe().test(text) || findNames(text).some((f) => f.sure);
+}
 
 export interface CsvDeidResult {
   csv: string;
@@ -275,56 +307,44 @@ export interface CsvDeidResult {
 /** 명렬·성적 CSV의 개인정보 열을 토큰으로 바꾸고, 이름은 명부에 등록해 자유 서술 칸까지 치환한다. */
 export function deidentifyCsv(vault: PiiVault, text: string): CsvDeidResult {
   const rows = parseCsv(text);
-  const masked: Record<PiiKind, number> = { 학생: 0, 학번: 0, 전화: 0, 메일: 0, 주민: 0 };
+  const masked = zeroCounts();
   if (rows.length === 0) return { csv: text, rows: 0, masked };
   const header = rows[0]!.map((h) => h.trim());
-  const idx = (re: RegExp) => header.map((h, i) => (re.test(h) ? i : -1)).filter((i) => i >= 0);
-  const nameCols = idx(COL.name);
-  const idCols = idx(COL.id);
-  const phoneCols = idx(COL.phone);
-  const mailCols = idx(COL.mail);
-  const rrnCols = idx(COL.rrn);
+  const cols = header.map(columnOf);
+  const isName = (c: Column | null | undefined, v: string): c is Column & { kind: PersonKind } =>
+    !!c && (c.kind === '학생' || c.kind === '보호자') && (!c.checkValue || looksLikeName(v) !== null);
 
-  // 1) 명부 등록 (이름·학번)
+  // 1) 명부 등록 (이름·학번) — 비고 같은 자유 서술 칸에 나온 이름까지 가리려면 먼저 모아야 한다
   for (const r of rows.slice(1)) {
-    for (const c of nameCols) {
-      const name = (r[c] ?? '').trim();
-      if (name) vault.addName(name);
-    }
-    for (const c of idCols) {
-      const id = (r[c] ?? '').trim();
-      if (id) vault.addStudentId(id);
-    }
+    r.forEach((cell, i) => {
+      const v = cell.trim();
+      const c = cols[i];
+      if (!v) return;
+      if (isName(c, v)) vault.addName(v, c.kind);
+      else if (c?.kind === '학번') vault.addStudentId(v);
+    });
   }
   // 2) 치환
+  const mask = (kind: PiiKind, value: string, shown: string): string => {
+    masked[kind]++;
+    return vault.tokenFor(kind, value, shown);
+  };
   const body = rows.slice(1).map((r) =>
     r.map((cell, i) => {
       const v = cell.trim();
       if (!v) return cell;
-      if (nameCols.includes(i)) {
-        masked.학생++;
-        return vault.tokenFor('학생', v);
-      }
-      if (idCols.includes(i)) {
-        masked.학번++;
-        return vault.tokenFor('학번', v);
-      }
-      if (phoneCols.includes(i)) {
-        masked.전화++;
-        return vault.tokenFor('전화', digits(v));
-      }
-      if (mailCols.includes(i)) {
-        masked.메일++;
-        return vault.tokenFor('메일', v.toLowerCase());
-      }
-      if (rrnCols.includes(i) && /\d{6}/.test(v)) {
-        masked.주민++;
-        return vault.tokenFor('주민', digits(v));
-      }
+      const c = cols[i];
+      if (isName(c, v)) return mask(c.kind, v, v);
+      if (c?.kind === '학번') return mask('학번', v, v);
+      if (c?.kind === '전화') return mask('전화', digits(v) || v, v);
+      if (c?.kind === '메일') return mask('메일', v.toLowerCase(), v);
+      // 생년월일은 2012-03-05 · 2012.03.05 · 2012. 3. 5. · 12년 3월 5일처럼 모양이 다양해 숫자가 있으면 모두 가린다
+      if (c?.kind === '주민' && (c.birth ? /\d/.test(v) : digits(v).length >= 6)) return mask('주민', c.birth ? v : digits(v), v);
+      if (c?.kind === '주소') return mask('주소', v, v);
       if (/^-?\d+(\.\d+)?$/.test(v)) return cell; // 숫자(점수 등)는 그대로
-      const r = vault.deidentify(cell); // 비고 등 자유 서술 칸
-      (Object.keys(masked) as PiiKind[]).forEach((k) => (masked[k] += r.counts[k]));
-      return r.text;
+      const d = vault.deidentify(cell); // 비고 등 자유 서술 칸
+      (Object.keys(masked) as PiiKind[]).forEach((k) => (masked[k] += d.counts[k]));
+      return d.text;
     }),
   );
   return { csv: toCsv([header, ...body]), rows: body.length, masked };
