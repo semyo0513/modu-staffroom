@@ -1,12 +1,13 @@
 appId: kr.changsun.modu-staffroom
 productName: 모두의 교무실
-copyright: ⓒ 2026. 창순기획 Co. All rights reserved.
+copyright: ⓒ 2026. 창순기획 Co. MIT License.
 directories:
   output: release
   buildResources: build
 files:
   - dist/**/*
   - package.json
+  - LICENSE
 asar: true
 win:
   target:

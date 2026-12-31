@@ -31,7 +31,7 @@ const TABS: { id: View; label: string }[] = [
   { id: 'settings', label: '설정' },
 ];
 
-const COPYRIGHT = 'ⓒ 2026. 창순기획 Co. All rights reserved.';
+const COPYRIGHT = 'ⓒ 2026. 창순기획 Co. MIT License.';
 
 export function App() {
   const ready = useStore((s) => s.ready);
