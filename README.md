@@ -122,7 +122,7 @@ node scripts/audit-ui.mjs   # (웹 데모를 4173 포트로 띄운 뒤) 화면 �
 
 **배포 (GitHub Actions)**
 - `main`에 푸시 → `ci.yml`(타입·테스트·빌드), `pages.yml`(웹 데모를 GitHub Pages로 배포)
-- `git tag v0.6.1 && git push origin v0.6.1` → `release.yml`이 윈도우 설치 파일(`*-setup.exe`)과 포터블 exe를 Releases에 올림
+- `git tag v0.6.1 && git push origin v0.6.1` → `release.yml`이 윈도우 설치 파일(`*-setup.exe`)과 포터블 exe를 Releases에 올림. GitHub의 Releases 화면에서 `v`로 시작하는 태그로 릴리스를 게시해도 같은 파일이 붙음
 - 설치 파일은 **코드 서명이 없어** SmartScreen 경고가 뜰 수 있습니다.
 
 ## 5. 함께 만들기

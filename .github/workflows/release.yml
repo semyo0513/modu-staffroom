@@ -1,6 +1,6 @@
 name: 윈도우 설치 파일 릴리스
 
-# v로 시작하는 태그(예: v0.1.0)를 올리면 윈도우 설치 파일(setup.exe)과 설치 없이 쓰는 포터블 exe를 만들어 Releases에 올린다.
+# v로 시작하는 태그(예: v0.1.0)를 올리거나 GitHub 화면에서 릴리스를 게시하면 윈도우 설치 파일(setup.exe)과 설치 없이 쓰는 포터블 exe를 만들어 Releases에 올린다.
 on:
   push:
     tags: ['v*']
@@ -49,4 +49,9 @@ jobs:
           자세한 한계와 검증 상태는 `docs/보안과_검증.md`를 확인하세요.
           NOTES
           sed -i "s/\${TAG}/${TAG}/" notes.md
-          gh release create "$TAG" release/*-setup.exe release/*-portable.exe --title "모두의 교무실 $TAG" --notes-file notes.md
+          # GitHub 화면에서 릴리스를 먼저 게시했다면(설명이 이미 있음) 파일만 붙이고, 태그만 올렸다면 새로 만든다
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" release/*-setup.exe release/*-portable.exe --clobber
+          else
+            gh release create "$TAG" release/*-setup.exe release/*-portable.exe --title "모두의 교무실 $TAG" --notes-file notes.md
+          fi
