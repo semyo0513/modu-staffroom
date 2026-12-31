@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { NoCipher, PiiVault, deidentifyCsv, parseCsv, toCsv } from '../src/core/pii';
+import { NoCipher, PiiVault, csvHasPersonalColumns, deidentifyCsv, hasPersonalInfo, parseCsv, toCsv } from '../src/core/pii';
 
 describe('PiiVault', () => {
   it('정형 패턴(주민·전화·메일)을 토큰으로 바꾸고 복원한다', () => {
@@ -66,6 +66,47 @@ describe('PiiVault', () => {
     expect(v2.deidentify('강카타').text).toBe('[학생002]');
   });
 
+  it('외국인등록번호(뒷자리 5~8)도 가린다', () => {
+    for (const no of ['120305-5123456', '120305-6123456', '120305-7123456', '120305-8123456', '1203055123456', '120305 6123456']) {
+      const v = new PiiVault();
+      const src = `외국인등록번호 ${no} 확인`;
+      const { text } = v.deidentify(src);
+      expect(text, no).toBe('외국인등록번호 [주민001] 확인');
+      expect(v.reidentify(text), no).toBe(src);
+      expect(v.scan(src)).toHaveLength(1);
+    }
+  });
+
+  it('ISBN처럼 앞 여섯 자리가 날짜가 아닌 숫자는 외국인등록번호로 보지 않는다', () => {
+    const src = 'ISBN 9788936434267, 관리번호 1234565678901';
+    expect(new PiiVault().deidentify(src).text).toBe(src);
+  });
+
+  it('복원하면 원래 적힌 모양으로 돌아온다 (저장했다가 다시 읽어도)', () => {
+    const v = new PiiVault();
+    const src = '연락처 010-1234-5678, 메일 A.b@School.kr, 주민 120305-3123456';
+    const { text } = v.deidentify(src);
+    expect(v.reidentify(text)).toBe(src);
+    expect(PiiVault.fromJSON(v.toJSON()).reidentify(text)).toBe(src);
+  });
+
+  it('0.6.0에서 저장한 대응표도 읽는다', () => {
+    const old = JSON.stringify({ v: 1, map: [['학생:김가나', '[학생001]'], ['전화:01012345678', '[전화001]']], names: ['김가나'], ids: ['10301'], counters: { 학생: 1, 학번: 0, 전화: 1, 메일: 0, 주민: 0 } });
+    const v = PiiVault.fromJSON(old);
+    expect(v.reidentify('[학생001] [전화001]')).toBe('김가나 01012345678');
+    expect(v.deidentify('김가나와 보호자 이다라').text).toBe('[학생001]와 보호자 [보호자001]');
+  });
+
+  it('보호자는 학생과 다른 표지로 바꾼다', () => {
+    const v = new PiiVault();
+    const src = '김가나 학생의 보호자 이다라 님과 통화함';
+    const { text } = v.deidentify(src);
+    expect(text).toBe('[학생001] 학생의 보호자 [보호자001] 님과 통화함');
+    expect(v.reidentify(text)).toBe(src);
+    const again = PiiVault.fromJSON(v.toJSON());
+    expect(again.deidentify('이다라').text).toBe('[보호자001]');
+  });
+
   it('NoCipher는 저장 불가(available=false)이다', () => {
     expect(new NoCipher().available).toBe(false);
   });
@@ -84,5 +125,46 @@ describe('CSV', () => {
     expect(r.csv).toContain('88');
     expect(r.masked.학생).toBeGreaterThanOrEqual(2);
     expect(v.reidentify(r.csv)).toContain('김가나 학생 우수');
+  });
+
+  it('띄어쓴 이름 열과 보호자·주소 열을 가리고 복원한다', () => {
+    for (const src of [
+      '학생 이름,학부모 성명\n김가나,이다라\n',
+      '성 명,번호\n김가나,1\n',
+      '이름,보호자명,주소\n김가나,이다라,진주시 가상로 1\n',
+      '학생,보호자,관계\n김가나,이다라,모\n',
+    ]) {
+      const v = new PiiVault();
+      const r = deidentifyCsv(v, src);
+      expect(r.csv, src).not.toMatch(/김가나|이다라|가상로/);
+      expect(v.reidentify(r.csv), src).toBe(src);
+    }
+  });
+
+  it('생년월일은 적는 모양이 달라도 가리고, 원래 모양으로 복원한다', () => {
+    for (const d of ['20120305', '2012-03-05', '2012.03.05', '2012. 3. 5.', '12년 3월 5일']) {
+      const v = new PiiVault();
+      const src = `번호,생년월일\n1,${d}\n`;
+      const r = deidentifyCsv(v, src);
+      expect(r.csv, d).toBe('번호,생년월일\n1,[주민001]\n');
+      expect(v.reidentify(r.csv), d).toBe(src);
+    }
+  });
+
+  it('개인정보가 아닌 열은 그대로 둔다', () => {
+    const src = '과목 이름,학교명,학교 주소,학생,점수\n국어,가상중학교,진주시 가상로 2,30,88.5\n';
+    expect(deidentifyCsv(new PiiVault(), src).csv).toBe(src);
+  });
+});
+
+describe('학생 정보가 들어 있는지 판정', () => {
+  it('CSV 머리글', () => {
+    for (const h of ['성 명,번호', '보호자명,관계', '생년월일,반', '번호,주소', '이메일,반']) expect(csvHasPersonalColumns(`${h}\n1,2\n`), h).toBe(true);
+    for (const h of ['번호,점수', '교사,요일,교시', '과목 이름,평균', '학교명,학교 주소']) expect(csvHasPersonalColumns(`${h}\n1,2\n`), h).toBe(false);
+  });
+
+  it('글', () => {
+    expect(hasPersonalInfo('김가나 학생에게 줄 칭찬 문구')).toBe(true);
+    expect(hasPersonalInfo('정서 지원 학생 안내')).toBe(false);
   });
 });
